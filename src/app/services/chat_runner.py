@@ -1,0 +1,291 @@
+"""Chat generation runner with Redis event streaming."""
+
+import asyncio
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.logging import get_logger
+from app.db.models import Message, Run, RunEvent
+from app.db.session import get_db_context
+from app.services.llm.selector import stream_with_fallback
+from app.services.redis_cache import compute_prompt_hash, get_cached_response, set_cached_response
+from app.services.redis_events import emit_event
+from app.services.redis_memory import get_or_load_messages, sync_message_to_memory
+
+logger = get_logger(__name__)
+
+
+async def _update_run_status(
+    db: AsyncSession,
+    run_id: str,
+    status: str,
+    error: str | None = None,
+    started: bool = False,
+    finished: bool = False,
+    metadata: dict[str, Any] | None = None,
+) -> None:
+    """Update run status in database."""
+    values: dict[str, Any] = {"status": status}
+
+    if error is not None:
+        values["error"] = error
+    if started:
+        values["started_at"] = datetime.utcnow()
+    if finished:
+        values["finished_at"] = datetime.utcnow()
+    if metadata:
+        # Merge with existing metadata
+        result = await db.execute(select(Run.metadata_).where(Run.id == run_id))
+        existing = result.scalar() or {}
+        values["metadata_"] = {**existing, **metadata}
+
+    await db.execute(update(Run).where(Run.id == run_id).values(**values))
+    await db.commit()
+
+
+async def _save_event_to_db(
+    db: AsyncSession,
+    run_id: str,
+    seq: int,
+    event_type: str,
+    data: dict[str, Any] | None = None,
+) -> None:
+    """Save an event to the database for audit."""
+    event = RunEvent(
+        run_id=run_id,
+        seq=seq,
+        type=event_type,
+        data=data,
+    )
+    db.add(event)
+    # Don't commit here, let caller manage transactions
+
+
+async def run_generation(
+    run_id: str,
+    thread_id: str,
+    use_cache: bool = True,
+) -> None:
+    """
+    Execute the generation flow for a run.
+
+    This is the main background task that:
+    1. Updates run status to running
+    2. Assembles the prompt from conversation history
+    3. Checks cache for existing response
+    4. Streams tokens from LLM provider
+    5. Persists the assistant message
+    6. Updates short-term memory
+    7. Emits completion events
+
+    Args:
+        run_id: The run identifier
+        thread_id: The thread identifier
+        use_cache: Whether to check/use cache (default: True)
+    """
+    seq = 0
+
+    try:
+        async with get_db_context() as db:
+            # Check if already completed (idempotency)
+            result = await db.execute(select(Run.status).where(Run.id == run_id))
+            current_status = result.scalar()
+            if current_status in ("completed", "failed"):
+                logger.info("run_already_finished", run_id=run_id, status=current_status)
+                return
+
+            # Update status to running
+            await _update_run_status(db, run_id, "running", started=True)
+
+            # Emit run.created event
+            seq += 1
+            await emit_event(run_id, "run.created", {"run_id": run_id, "thread_id": thread_id}, seq)
+
+            # Get conversation history from Redis (with Postgres fallback)
+            messages = await get_or_load_messages(thread_id, db)
+            logger.debug("context_loaded", thread_id=thread_id, message_count=len(messages))
+
+            # Convert to LLM format
+            llm_messages = [{"role": m["role"], "content": m["content"]} for m in messages]
+
+            # Check cache
+            prompt_hash = compute_prompt_hash(llm_messages)
+            cached_response = None
+
+            if use_cache:
+                cached_response = await get_cached_response(prompt_hash)
+
+            provider_name = "cache"
+            assistant_content = ""
+
+            if cached_response:
+                # Cache hit - emit event and use cached response
+                logger.info("cache_hit", run_id=run_id, prompt_hash=prompt_hash)
+                seq += 1
+                await emit_event(run_id, "run.cache_hit", {"prompt_hash": prompt_hash}, seq)
+
+                # Emit message created
+                seq += 1
+                await emit_event(
+                    run_id,
+                    "message.created",
+                    {"role": "assistant", "source": "cache"},
+                    seq,
+                )
+
+                # Stream cached response as tokens (for consistent client behavior)
+                words = cached_response.split(" ")
+                for i, word in enumerate(words):
+                    token = f" {word}" if i > 0 else word
+                    seq += 1
+                    await emit_event(run_id, "assistant.token", {"token": token}, seq)
+                    assistant_content += token
+                    # Small delay to avoid overwhelming clients
+                    await asyncio.sleep(0.01)
+            else:
+                # No cache - stream from LLM
+                token_stream, provider_name = await stream_with_fallback(llm_messages)
+
+                # Emit message created event
+                seq += 1
+                await emit_event(
+                    run_id,
+                    "message.created",
+                    {"role": "assistant", "provider": provider_name},
+                    seq,
+                )
+
+                # Stream tokens
+                try:
+                    async for token in token_stream:
+                        seq += 1
+                        await emit_event(run_id, "assistant.token", {"token": token}, seq)
+                        assistant_content += token
+                except Exception as e:
+                    logger.error("token_stream_error", run_id=run_id, error=str(e))
+                    raise
+
+                # Cache the response
+                if assistant_content and provider_name != "stub":
+                    await set_cached_response(prompt_hash, assistant_content)
+
+            # Emit completion event
+            seq += 1
+            await emit_event(
+                run_id,
+                "assistant.completed",
+                {"content_length": len(assistant_content)},
+                seq,
+            )
+
+            # Persist assistant message
+            assistant_message = Message(
+                thread_id=thread_id,
+                role="assistant",
+                content=assistant_content,
+                metadata_={"run_id": run_id, "provider": provider_name},
+            )
+            db.add(assistant_message)
+            await db.flush()
+
+            # Update short-term memory
+            await sync_message_to_memory(
+                thread_id,
+                assistant_message.id,
+                "assistant",
+                assistant_content,
+            )
+
+            # Save important events to DB for audit
+            await _save_event_to_db(db, run_id, 1, "run.created", {"thread_id": thread_id})
+            await _save_event_to_db(
+                db,
+                run_id,
+                seq,
+                "assistant.completed",
+                {
+                    "message_id": assistant_message.id,
+                    "content_length": len(assistant_content),
+                    "provider": provider_name,
+                },
+            )
+
+            # Update run to completed
+            await _update_run_status(
+                db,
+                run_id,
+                "completed",
+                finished=True,
+                metadata={
+                    "provider": provider_name,
+                    "message_id": assistant_message.id,
+                    "token_count": len(assistant_content.split()),
+                },
+            )
+
+            # Emit final run.completed event
+            seq += 1
+            await emit_event(
+                run_id,
+                "run.completed",
+                {
+                    "run_id": run_id,
+                    "message_id": assistant_message.id,
+                    "provider": provider_name,
+                },
+                seq,
+            )
+
+            logger.info(
+                "run_completed",
+                run_id=run_id,
+                provider=provider_name,
+                content_length=len(assistant_content),
+            )
+
+    except Exception as e:
+        logger.error("run_failed", run_id=run_id, error=str(e))
+
+        # Update run to failed
+        try:
+            async with get_db_context() as db:
+                await _update_run_status(db, run_id, "failed", error=str(e), finished=True)
+        except Exception as db_error:
+            logger.error("run_status_update_failed", run_id=run_id, error=str(db_error))
+
+        # Emit error event
+        seq += 1
+        await emit_event(run_id, "error", {"error": str(e)}, seq)
+        seq += 1
+        await emit_event(run_id, "run.failed", {"run_id": run_id, "error": str(e)}, seq)
+
+
+def start_generation_task(run_id: str, thread_id: str) -> asyncio.Task[None]:
+    """
+    Start a background generation task.
+
+    Args:
+        run_id: The run identifier
+        thread_id: The thread identifier
+
+    Returns:
+        The asyncio Task
+    """
+    task = asyncio.create_task(run_generation(run_id, thread_id))
+    task.add_done_callback(lambda t: _task_done_callback(t, run_id))
+    return task
+
+
+def _task_done_callback(task: asyncio.Task[None], run_id: str) -> None:
+    """Handle task completion/failure."""
+    if task.cancelled():
+        logger.warning("generation_task_cancelled", run_id=run_id)
+    elif task.exception():
+        logger.error(
+            "generation_task_exception",
+            run_id=run_id,
+            error=str(task.exception()),
+        )
