@@ -1,0 +1,85 @@
+"""Application configuration using pydantic-settings."""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, computed_field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # Environment
+    env: Literal["development", "staging", "production"] = "development"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+
+    # API Security
+    api_key: str = Field(default="dev-api-key-change-me")
+
+    # Database
+    database_url: str = Field(
+        default="postgresql+asyncpg://postgres:postgres@localhost:5432/nicks_api"
+    )
+
+    # Redis
+    redis_url: str = Field(default="redis://localhost:6379/0")
+
+    # LLM - Local (Primary)
+    local_llm_base_url: str | None = Field(default=None)
+    local_llm_model: str = Field(default="llama3.2")
+    local_llm_timeout: int = Field(default=60)
+
+    # LLM - OpenAI (Fallback)
+    openai_api_key: str | None = Field(default=None)
+    openai_model: str = Field(default="gpt-4o-mini")
+
+    # Rate Limiting
+    rate_limit_requests: int = Field(default=60)
+    rate_limit_window_seconds: int = Field(default=60)
+
+    # Cache
+    llm_cache_ttl: int = Field(default=600)  # 10 minutes
+
+    # Short-term memory
+    short_term_memory_size: int = Field(default=50)  # last N messages per thread
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def is_development(self) -> bool:
+        """Check if running in development mode."""
+        return self.env == "development"
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def is_production(self) -> bool:
+        """Check if running in production mode."""
+        return self.env == "production"
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def has_local_llm(self) -> bool:
+        """Check if local LLM is configured."""
+        return self.local_llm_base_url is not None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def has_openai(self) -> bool:
+        """Check if OpenAI fallback is configured."""
+        return self.openai_api_key is not None and len(self.openai_api_key) > 0
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Get cached settings instance."""
+    return Settings()
+
+
+settings = get_settings()

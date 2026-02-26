@@ -1,0 +1,302 @@
+Here’s the updated **production-heavyweight TODO**, with the **ephemeral sandbox executor spec appended** and the roadmap adjusted to **Celery** + a final **Kubernetes deployment** step.
+
+---
+
+## Phase 0 — Repo + DevEx foundation
+
+* [ ] `uv` setup: `pyproject.toml`, `uv sync`, `uv lock`
+* [ ] `ruff` + `mypy` + `pytest` + `pre-commit`
+* [ ] Docker: `Dockerfile`, `.dockerignore`, `docker-compose.yml` (pgvector + redis)
+* [ ] Config via `pydantic-settings` + `.env.example`
+* [ ] Structured logging (JSON), request_id correlation, secret redaction
+
+---
+
+## Phase 1 — Core DB + API primitives (already done in your v1)
+
+* [x] Threads, messages, runs, run_events, memory_items placeholder
+* [x] SSE via Redis Streams (resume from Last-Event-ID)
+* [x] Redis: rate limit, cache, short-term message list
+* [x] Local-first LLM provider with OpenAI fallback + stub
+* [x] API-key middleware
+* [x] Alembic + pgvector extension
+
+---
+
+## Phase 2 — Run lifecycle hardening
+
+* [ ] Idempotency: `Idempotency-Key` on `POST /messages` → return same run_id
+* [ ] One active run per thread:
+
+  * [ ] Redis lock: `lock:thread:{thread_id}:run`
+  * [ ] Policy: reject / queue / cancel-previous
+* [ ] Run cancellation:
+
+  * [ ] `POST /v1/runs/{run_id}/cancel`
+  * [ ] cancel flag stored (Redis + DB) and checked in generation loop
+  * [ ] emit `run.cancelled`
+* [ ] Retry policy for transient failures:
+
+  * [ ] retry count metadata
+  * [ ] backoff rules
+  * [ ] “retry run” endpoint
+
+---
+
+## Phase 3 — Celery migration (API thin, workers do the work)
+
+**Replace in-process asyncio background generation with Celery tasks.**
+
+* [ ] Celery setup (Redis broker; results optional)
+* [ ] Task: `generate_run(run_id)`
+
+  * [ ] updates run status
+  * [ ] emits token events to Redis stream
+  * [ ] persists assistant message to Postgres
+* [ ] API responsibilities:
+
+  * [ ] enqueue Celery task
+  * [ ] SSE streams from Redis stream
+* [ ] Worker reliability:
+
+  * [ ] retries/backoff
+  * [ ] dead-letter strategy (or failed state + alert)
+  * [ ] task time limits (hard + soft)
+
+---
+
+## Phase 4 — Event durability + replay
+
+* [ ] Persist key events into Postgres `run_events` (or all events)
+* [ ] SSE “auto replay”:
+
+  * [ ] from Redis if available
+  * [ ] fallback to DB if stream trimmed/expired
+* [ ] Retention policy:
+
+  * [ ] Redis stream MAXLEN and TTL
+  * [ ] DB prune job (Celery beat) for old events/runs
+
+---
+
+## Phase 5 — Context manager (prompt reduction + speed)
+
+* [ ] Rolling thread summary:
+
+  * [ ] add `threads.summary` (or separate table)
+  * [ ] Celery job updates summary every N messages
+* [ ] Token budgeting + packing:
+
+  * [ ] enforce max input tokens
+  * [ ] deterministic truncation policy
+* [ ] Tool/output compression foundation:
+
+  * [ ] store full tool outputs in DB/files
+  * [ ] create digest for prompt inclusion
+
+---
+
+## Phase 6 — Real memory with pgvector
+
+* [ ] Embeddings pipeline (Celery):
+
+  * [ ] embed messages and store in `memory_items`
+  * [ ] cache embeddings by hash in Redis
+* [ ] Retrieval:
+
+  * [ ] top-k semantic recall per user message
+  * [ ] “prompt packer” includes minimal spans
+* [ ] Ingestion endpoints:
+
+  * [ ] `/v1/ingest/text`
+  * [ ] `/v1/ingest/file` (optional)
+  * [ ] chunking + metadata + idempotent ingestion
+
+---
+
+## Phase 7 — Tool system + safety policy (agent-grade)
+
+* [ ] Tool registry:
+
+  * [ ] strict Pydantic schemas per tool
+  * [ ] tool allowlist and permission tiers
+* [ ] Tool persistence:
+
+  * [ ] `tool_runs` table (inputs/outputs/timing/error)
+  * [ ] tool events emitted to run stream (`tool.started`, `tool.finished`, `tool.result`)
+* [ ] SSRF/network protection:
+
+  * [ ] deny private ranges by default
+  * [ ] allowlist exceptions per tool category
+* [ ] Guardrails:
+
+  * [ ] timeouts everywhere
+  * [ ] max output sizes
+  * [ ] secrets redaction
+
+---
+
+## Phase 8 — Ephemeral sandbox executor (your CLI runs here)
+
+This is the “contract” layer that makes your future C CLI plug-in cleanly.
+
+### 8.1 Sandbox Executor service/module
+
+* [ ] `sandbox_executor.run()` (server-side)
+
+  * [ ] input: tool_name + typed args (NOT raw commands from model)
+  * [ ] resolves to allowlisted command + args
+  * [ ] runs in an ephemeral container/process sandbox
+  * [ ] returns `ToolResult { ok, exit_code, stdout, stderr, json, artifacts, duration }`
+* [ ] Default policies:
+
+  * [ ] non-root user
+  * [ ] read-only base filesystem
+  * [ ] workspace mount optional (`/work`)
+  * [ ] `/tmp` as tmpfs
+  * [ ] CPU/mem/pids/file limits
+  * [ ] hard timeout kill
+
+### 8.2 I/O contract inside sandbox (stable interface)
+
+* [ ] Standard dirs:
+
+  * [ ] `/input/request.json`
+  * [ ] `/output/result.json`
+  * [ ] `/output/artifacts/*`
+* [ ] Require tools to support `--json` or write `/output/result.json`
+* [ ] Artifact handling:
+
+  * [ ] hash + size recorded
+  * [ ] persist artifacts (filesystem or object store later)
+
+### 8.3 Event streaming integration
+
+* [ ] Emit these into Redis stream:
+
+  * [ ] `tool.started`
+  * [ ] `tool.finished`
+  * [ ] `tool.result` (summary + parsed json, not huge blobs)
+  * [ ] optional `tool.log` chunks (rate-limited)
+
+### 8.4 “Typed tool wrappers” (tool composition)
+
+* [ ] Tools like `garden.schedule_irrigation(...)` map to a sandbox command
+* [ ] Agent never calls arbitrary `sandbox.exec`; it calls typed tools only
+* [ ] Store the resolved command and args in `tool_runs` for auditability
+
+### 8.5 Scheduling (important for sunrise irrigation example)
+
+Choose one (recommended is DB + worker):
+
+* [ ] `scheduled_actions` table + Celery Beat executor
+
+  * [ ] agent schedules action
+  * [ ] Celery executes at the time (calls sandbox CLI)
+    OR
+* [ ] CLI owns scheduling and persists independently (still log back into DB)
+
+---
+
+## Phase 9 — Heartbeat + autonomy (optional but “product-grade agent”)
+
+* [ ] Celery Beat heartbeat:
+
+  * [ ] check failed runs
+  * [ ] check scheduled actions
+  * [ ] generate periodic summary/digest
+* [ ] quiet hours + notification policies
+
+---
+
+## Phase 10 — Observability & operations
+
+* [ ] Metrics:
+
+  * [ ] request latency
+  * [ ] run duration
+  * [ ] token counts
+  * [ ] cache hit rate
+  * [ ] tool execution durations/failures
+* [ ] Tracing (optional): OpenTelemetry
+* [ ] Admin endpoints:
+
+  * [ ] inspect run trace
+  * [ ] inspect tool runs
+  * [ ] inspect queue depth / worker health
+
+---
+
+## Phase 11 — Security hardening (even on Tailscale)
+
+* [ ] payload size limits
+* [ ] stricter API key rotation support
+* [ ] secrets redaction in events/logs/tool outputs
+* [ ] backup/export:
+
+  * [ ] pg dumps
+  * [ ] workspace/artifacts backups
+
+---
+
+## Phase 12 — Kubernetes deployment (last major step)
+
+### 12.1 Containerization and separation
+
+* [ ] Separate images (or same image, different entrypoints):
+
+  * [ ] API deployment
+  * [ ] Celery worker deployment
+  * [ ] Celery beat deployment
+  * [ ] (optional) sandbox runner as separate job executor pattern
+* [ ] Health/readiness probes for each component
+
+### 12.2 K8s manifests/Helm
+
+* [ ] Helm chart or Kustomize:
+
+  * [ ] Deployments: api, worker, beat
+  * [ ] Services: api
+  * [ ] ConfigMaps + Secrets
+  * [ ] Ingress (optional; if Tailscale-only, can be internal)
+* [ ] Resources:
+
+  * [ ] requests/limits for CPU/mem
+  * [ ] HPA (optional)
+* [ ] Storage:
+
+  * [ ] Postgres: managed service or StatefulSet
+  * [ ] Redis: managed or StatefulSet
+  * [ ] workspace/artifacts: PVC or object storage (MinIO/S3)
+
+### 12.3 Sandbox in Kubernetes (important design choice)
+
+Pick an execution model:
+
+**A) In-worker sandbox (simpler)**
+
+* Worker runs containerized command execution via local runtime (less ideal in k8s)
+
+**B) Kubernetes Jobs per tool run (best isolation)**
+
+* Each sandbox tool run becomes a short-lived K8s Job
+* Strong isolation + resource limits
+* Worker submits Job, watches status, collects logs/artifacts
+* Emit events as the Job progresses
+
+Add TODOs:
+
+* [ ] implement “sandbox run = k8s job” backend
+* [ ] artifact collection strategy (PVC or object store)
+* [ ] job TTL cleanup + retries
+
+### 12.4 Production runtime concerns
+
+* [ ] DB migrations job (initContainer or helm hook)
+* [ ] rolling deploy strategy
+* [ ] log aggregation (Loki/ELK) optional
+* [ ] metrics stack (Prometheus/Grafana) optional
+
+---
+
+If you want, I can also rewrite this TODO into a **GitHub Issues structure** (epics → stories) or a **Notion-style roadmap** with acceptance criteria per item.
