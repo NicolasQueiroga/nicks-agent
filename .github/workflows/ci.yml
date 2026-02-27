@@ -29,11 +29,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
       - name: Install uv
         uses: astral-sh/setup-uv@v3
         with:
-          version: "0.9"
           enable-cache: true
+          cache-dependency-glob: "uv.lock"
 
       - name: Check lock file
         run: uv lock --dry-run
@@ -50,18 +55,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
       - name: Install uv
         uses: astral-sh/setup-uv@v3
         with:
-          version: "0.9"
           enable-cache: true
+          cache-dependency-glob: "uv.lock"
 
       - name: Install dependencies
         run: uv sync --all-extras
 
       - name: Type check (mypy)
         run: uv run mypy src/ --ignore-missing-imports
-
         continue-on-error: true
 
   test:
@@ -100,11 +109,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
       - name: Install uv
         uses: astral-sh/setup-uv@v3
         with:
-          version: "0.9"
           enable-cache: true
+          cache-dependency-glob: "uv.lock"
 
       - name: Install dependencies
         run: uv sync --all-extras
@@ -134,11 +148,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
       - name: Install uv
         uses: astral-sh/setup-uv@v3
         with:
-          version: "0.9"
           enable-cache: true
+          cache-dependency-glob: "uv.lock"
 
       - name: Check for security issues (bandit)
         run: uvx bandit -r src/ -c pyproject.toml || true
@@ -153,11 +172,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
       - name: Install uv
         uses: astral-sh/setup-uv@v3
         with:
-          version: "0.9"
           enable-cache: true
+          cache-dependency-glob: "uv.lock"
 
       - name: Build package
         run: uv build
