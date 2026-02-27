@@ -4,45 +4,25 @@ A local-first, production-grade chat backend built with FastAPI, PostgreSQL (wit
 
 ## Features
 
-- **Async end-to-end**: FastAPI async, SQLAlchemy async, Redis async
-- **SSE streaming**: Real-time token streaming via Server-Sent Events
+- **User System**: Multi-user support with per-user API keys and isolated data
+- **Eternal Conversation**: Each user has a "main thread" for continuous conversation
+- **Simple API**: Just `POST /v1/messages` - no thread management needed
+- **SSE Streaming**: Real-time token streaming via Server-Sent Events
 - **Local-first LLM**: Supports Ollama, LM Studio, vLLM with OpenAI fallback
+- **Idempotency**: Prevent duplicate messages with `Idempotency-Key` header
+- **Cancel-previous**: New messages automatically cancel in-progress generations
 - **Redis-powered**:
-  - Event streaming (Redis Streams) for SSE coordination
+  - Event streaming (Redis Streams) for SSE
   - Response caching with prompt hashing
   - Rate limiting (sliding window)
   - Short-term memory (last N messages per thread)
-- **PostgreSQL with pgvector**: Durable storage with vector embedding support
+  - Run locking and cancellation
+- **PostgreSQL + pgvector**: Durable storage with vector embedding support
 - **Production-ready**:
   - Structured logging with request IDs
-  - API key authentication
+  - Async end-to-end (FastAPI, SQLAlchemy, Redis)
   - Alembic migrations
   - Docker Compose setup
-
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                        FastAPI                               │
-│  ┌─────────┐  ┌─────────┐  ┌─────────┐  ┌─────────────────┐ │
-│  │ /health │  │/threads │  │/messages│  │ /runs/{id}/events│ │
-│  └─────────┘  └─────────┘  └─────────┘  └─────────────────┘ │
-└──────────────────────────┬──────────────────────────────────┘
-                           │
-        ┌──────────────────┼──────────────────┐
-        │                  │                  │
-        ▼                  ▼                  ▼
-┌───────────────┐  ┌───────────────┐  ┌───────────────┐
-│   PostgreSQL  │  │     Redis     │  │  LLM Provider │
-│   + pgvector  │  │   (Streams,   │  │ (Local/OpenAI │
-│               │  │    Cache,     │  │    /Stub)     │
-│ - threads     │  │  Rate Limit,  │  └───────────────┘
-│ - messages    │  │   Memory)     │
-│ - runs        │  └───────────────┘
-│ - run_events  │
-│ - memory_items│
-└───────────────┘
-```
 
 ## Quick Start
 
@@ -50,269 +30,242 @@ A local-first, production-grade chat backend built with FastAPI, PostgreSQL (wit
 
 - Python 3.12+
 - Docker and Docker Compose
-- [uv](https://github.com/astral-sh/uv) (recommended) or pip
+- [uv](https://github.com/astral-sh/uv) (recommended)
 
-### 1. Install uv (if not already installed)
+### Setup
 
 ```bash
-# macOS/Linux
+# Install dependencies
+make install
+
+# Start services and run migrations
+make init
+
+# Start the server
+make run
+```
+
+Or step by step:
+
+```bash
+# 1. Install uv
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# Or with pip
-pip install uv
-```
-
-### 2. Clone and setup
-
-```bash
-cd nicks-api
-
-# Create virtual environment and install dependencies
-uv venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+# 2. Install dependencies
 uv sync
 
-# Or install with pip
-uv pip install -e ".[dev]"
-```
-
-### 3. Start infrastructure
-
-```bash
-# Start PostgreSQL and Redis
-docker compose up -d postgres redis
-
-# Wait for services to be ready
-docker compose logs -f
-```
-
-### 4. Configure environment
-
-```bash
-# Copy example environment file
+# 3. Copy and edit .env
 cp .env.example .env
 
-# Edit .env with your settings
-# At minimum, set a secure API_KEY
+# 4. Start postgres + redis
+make up
+
+# 5. Run migrations
+make migrate
+
+# 6. Start server
+make run
 ```
 
-### 5. Run database migrations
+### Test the API
 
 ```bash
-# Apply migrations
-alembic upgrade head
-```
-
-### 6. Start the API
-
-```bash
-# Development mode with auto-reload
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-
-# Or run the module directly
-python -m app.main
-```
-
-### 7. Test the API
-
-```bash
-# Health check
+# Health check (no auth)
 curl http://localhost:8000/health
 
-# Create a thread
-curl -X POST http://localhost:8000/v1/threads \
-  -H "X-API-Key: your-api-key" \
+# Create a user (admin only)
+curl -X POST http://localhost:8000/v1/users \
+  -H "X-API-Key: your-secret-api-key-here" \
   -H "Content-Type: application/json" \
-  -d '{"title": "My first chat"}'
+  -d '{"phone_number": "+5511999999999", "display_name": "Test User"}'
 
-# Response:
-# {"id": "abc123...", "title": "My first chat", "created_at": "...", "updated_at": "..."}
-
-# Post a message (this starts generation)
-curl -X POST http://localhost:8000/v1/threads/{thread_id}/messages \
-  -H "X-API-Key: your-api-key" \
+# Save the returned api_key, then send a message
+curl -X POST http://localhost:8000/v1/messages \
+  -H "X-API-Key: napi_your_user_key" \
   -H "Content-Type: application/json" \
-  -d '{"content": "Hello, how are you?", "role": "user"}'
+  -d '{"content": "Hello!"}'
 
-# Response:
-# {"message": {...}, "run": {"id": "run123...", "status": "queued", ...}}
-
-# Stream the response via SSE
+# Stream the response
 curl -N http://localhost:8000/v1/runs/{run_id}/events \
-  -H "X-API-Key: your-api-key" \
-  -H "Accept: text/event-stream"
+  -H "X-API-Key: napi_your_user_key"
+```
 
-# SSE events:
-# id: 1234567890-0
-# event: run.created
-# data: {"run_id": "...", "thread_id": "..."}
-#
-# id: 1234567890-1
-# event: message.created
-# data: {"role": "assistant", "provider": "local"}
-#
-# id: 1234567890-2
-# event: assistant.token
-# data: {"token": "Hello"}
-# ...
-# event: run.completed
-# data: {"run_id": "...", "message_id": "..."}
+## API Reference
+
+### Authentication
+
+All endpoints (except `/health`) require an API key via `X-API-Key` header.
+
+| Key Type | Format | Access |
+|----------|--------|--------|
+| Admin | Set via `API_KEY` env var | Full access to all resources |
+| User | `napi_<64 hex chars>` | Access only to own data |
+
+### Endpoints
+
+#### Health
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/health` | None | Health check |
+
+#### Users (Admin)
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `POST` | `/v1/users` | Admin | Create user (returns API key) |
+| `GET` | `/v1/users` | Admin | List all users |
+| `GET` | `/v1/users/{id}` | Admin | Get user by ID |
+| `DELETE` | `/v1/users/{id}` | Admin | Delete user and all data |
+
+#### Users (Self)
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/v1/users/me` | User | Get own profile |
+| `POST` | `/v1/users/me/regenerate-key` | User | Regenerate own API key |
+
+#### Messages (Simple API) ⭐
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `POST` | `/v1/messages` | User | Send message (uses main thread) |
+| `GET` | `/v1/messages` | User | Get message history |
+
+Query params:
+- `thread_id`: Use specific thread instead of main
+- `stream=true`: Stream response via SSE
+
+Headers:
+- `Idempotency-Key`: Prevent duplicate messages (24h TTL)
+- `Accept: text/event-stream`: Enable streaming
+
+#### Threads
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/v1/threads/main` | User | Get main thread |
+| `GET` | `/v1/threads` | User | List all threads |
+| `POST` | `/v1/threads` | User | Create new thread |
+| `GET` | `/v1/threads/{id}` | User | Get thread |
+| `DELETE` | `/v1/threads/{id}` | User | Delete thread (not main) |
+
+#### Messages (Thread API)
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `POST` | `/v1/threads/{id}/messages` | User | Create message in thread |
+| `GET` | `/v1/threads/{id}/messages` | User | List messages in thread |
+
+#### Runs
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/v1/runs/{id}` | User | Get run status |
+| `POST` | `/v1/runs/{id}/cancel` | User | Cancel run |
+| `GET` | `/v1/runs/{id}/events` | User | Stream events (SSE) |
+
+### SSE Events
+
+| Event | Description |
+|-------|-------------|
+| `run.created` | Run started |
+| `run.cache_hit` | Response from cache |
+| `message.created` | Assistant message started |
+| `assistant.token` | Token from assistant |
+| `assistant.completed` | Message complete |
+| `run.completed` | Run finished |
+| `run.failed` | Run failed |
+| `run.cancelled` | Run cancelled |
+
+## Makefile Commands
+
+```bash
+make help           # Show all commands
+
+# Setup
+make install        # Install dependencies
+make init           # First-time setup (services + migrations)
+
+# Development
+make dev            # Start services and run server
+make run            # Run server only
+make test           # Run tests
+make lint           # Run linter
+
+# Services
+make up             # Start postgres + redis
+make down           # Stop services
+make logs           # Show logs
+
+# Database
+make migrate        # Run migrations
+make migrate-new msg="description"  # Create migration
+make db-shell       # Postgres shell
+make redis-cli      # Redis CLI
+
+# Cleanup
+make clean          # Remove cache files
+make nuke           # Delete all docker volumes (data loss!)
 ```
 
 ## Configuration
 
-All configuration is via environment variables:
-
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `ENV` | Environment (development/staging/production) | `development` |
-| `LOG_LEVEL` | Logging level | `INFO` |
-| `API_KEY` | API key for authentication | `dev-api-key-change-me` |
-| `DATABASE_URL` | PostgreSQL connection URL | `postgresql+asyncpg://...` |
-| `REDIS_URL` | Redis connection URL | `redis://localhost:6379/0` |
-| `LOCAL_LLM_BASE_URL` | Local LLM endpoint (Ollama, etc.) | - |
+| `API_KEY` | Admin API key | `dev-api-key-change-me` |
+| `DATABASE_URL` | PostgreSQL URL | `postgresql+asyncpg://...` |
+| `REDIS_URL` | Redis URL | `redis://localhost:6379/0` |
+| `LOCAL_LLM_BASE_URL` | Local LLM endpoint | - |
 | `LOCAL_LLM_MODEL` | Local model name | `llama3.2` |
-| `LOCAL_LLM_TIMEOUT` | Request timeout in seconds | `60` |
-| `OPENAI_API_KEY` | OpenAI API key (fallback) | - |
-| `OPENAI_MODEL` | OpenAI model name | `gpt-4o-mini` |
-| `RATE_LIMIT_REQUESTS` | Max requests per window | `60` |
-| `RATE_LIMIT_WINDOW_SECONDS` | Rate limit window | `60` |
-| `LLM_CACHE_TTL` | Cache TTL in seconds | `600` |
+| `OPENAI_API_KEY` | OpenAI fallback key | - |
+| `OPENAI_MODEL` | OpenAI model | `gpt-4o-mini` |
 
 ## LLM Provider Selection
 
-The system uses a local-first approach:
-
-1. **If `LOCAL_LLM_BASE_URL` is set**: Uses local OpenAI-compatible endpoint
-   - Supports: Ollama, LM Studio, vLLM, any OpenAI-compatible server
-   - Falls back to OpenAI if local fails (when configured)
-
-2. **If only `OPENAI_API_KEY` is set**: Uses OpenAI directly
-
-3. **If nothing is configured**: Uses stub provider (deterministic responses)
+1. **Local first**: If `LOCAL_LLM_BASE_URL` is set, uses local endpoint (Ollama, LM Studio, vLLM)
+2. **OpenAI fallback**: If local fails and `OPENAI_API_KEY` is set
+3. **Stub**: If nothing configured, returns deterministic responses
 
 ### Using with Ollama
 
 ```bash
-# Start Ollama
 ollama serve
-
-# Pull a model
 ollama pull llama3.2
 
-# Configure nicks-api
 export LOCAL_LLM_BASE_URL=http://localhost:11434/v1
 export LOCAL_LLM_MODEL=llama3.2
 ```
 
-## API Endpoints
+## Architecture
 
-| Method | Path | Description |
-|--------|------|-------------|
-| `GET` | `/health` | Health check |
-| `POST` | `/v1/threads` | Create a thread |
-| `GET` | `/v1/threads/{id}` | Get a thread |
-| `POST` | `/v1/threads/{id}/messages` | Create message & start generation |
-| `GET` | `/v1/threads/{id}/messages` | List messages in thread |
-| `GET` | `/v1/runs/{id}` | Get run status |
-| `GET` | `/v1/runs/{id}/events` | SSE stream for run events |
-
-## SSE Events
-
-When streaming via `/v1/runs/{run_id}/events`:
-
-| Event Type | Description |
-|------------|-------------|
-| `run.created` | Run has started |
-| `run.cache_hit` | Response served from cache |
-| `message.created` | Assistant message started |
-| `assistant.token` | Individual token from assistant |
-| `assistant.completed` | Assistant message completed |
-| `run.completed` | Run finished successfully |
-| `run.failed` | Run failed with error |
-| `error` | An error occurred |
-
-Supports reconnection via `Last-Event-ID` header or `last_id` query param.
-
-## Development
-
-### Running tests
-
-```bash
-# Run all tests
-pytest
-
-# Run with coverage
-pytest --cov=app
-
-# Run specific test file
-pytest tests/test_threads.py -v
+```
+┌─────────────────────────────────────────────────────────────┐
+│                        FastAPI                               │
+│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌─────────────┐  │
+│  │ /v1/users│  │/v1/threads│ │/v1/messages│ │  /v1/runs   │  │
+│  └──────────┘  └──────────┘  └──────────┘  └─────────────┘  │
+└──────────────────────────┬──────────────────────────────────┘
+                           │
+        ┌──────────────────┼──────────────────┐
+        │                  │                  │
+        ▼                  ▼                  ▼
+┌───────────────┐  ┌───────────────┐  ┌───────────────┐
+│   PostgreSQL  │  │     Redis     │  │  LLM Provider │
+│   + pgvector  │  │               │  │               │
+│               │  │ - Streams     │  │ - Local       │
+│ - users       │  │ - Cache       │  │ - OpenAI      │
+│ - threads     │  │ - Rate limit  │  │ - Stub        │
+│ - messages    │  │ - Memory      │  │               │
+│ - runs        │  │ - Locks       │  └───────────────┘
+└───────────────┘  └───────────────┘
 ```
 
-### Code quality
+## Postman Collection
 
-```bash
-# Format and lint
-ruff check --fix .
-ruff format .
-
-# Type checking
-mypy src/
-```
-
-### Generate uv.lock
-
-```bash
-uv lock
-```
-
-### Database migrations
-
-```bash
-# Create a new migration
-alembic revision --autogenerate -m "Description"
-
-# Apply migrations
-alembic upgrade head
-
-# Rollback one migration
-alembic downgrade -1
-```
-
-## Docker
-
-### Full stack with Docker Compose
-
-```bash
-# Start everything (postgres + redis + api)
-docker compose --profile with-api up -d
-
-# View logs
-docker compose logs -f api
-```
-
-### Build API image only
-
-```bash
-docker build -t nicks-api .
-```
-
-## Redis Key Patterns
-
-| Pattern | Purpose |
-|---------|---------|
-| `run:{run_id}:events` | Redis Stream for run events |
-| `thread:{thread_id}:recent` | Last N messages (list) |
-| `rl:{identifier}:{window}` | Rate limit counter |
-| `cache:llm:{hash}` | Cached LLM response |
-
-## Database Schema
-
-- **threads**: Conversation sessions
-- **messages**: Chat messages (user/assistant/system)
-- **runs**: Generation execution tracking
-- **run_events**: Event audit log
-- **memory_items**: Vector storage (pgvector) for future RAG
+Import from `priv/postman/`:
+- `nicks-api.postman_collection.json` - All API requests
+- `nicks-api.postman_environment.json` - Environment template
 
 ## License
 
