@@ -144,9 +144,7 @@ async def test_list_messages_simple_uses_main_thread(mock_db, monkeypatch):
         )
     ]
 
-    async def mock_list_messages(
-        thread_id, _db, _api_key, user_param, _limit, _offset
-    ):
+    async def mock_list_messages(thread_id, _db, _api_key, user_param, _limit, _offset):
         assert thread_id == mock_thread.id
         assert user_param == user
         return expected_messages

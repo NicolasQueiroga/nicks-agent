@@ -32,6 +32,8 @@ dev = [
     "ruff>=0.8.0",
     "mypy>=1.13.0",
     "pre-commit>=4.0.0",
+    "bandit>=1.7.0",
+    "vulture>=2.11",
 ]
 
 [build-system]
@@ -86,3 +88,7 @@ plugins = ["pydantic.mypy"]
 [[tool.mypy.overrides]]
 module = ["redis.*", "asyncpg.*"]
 ignore_missing_imports = true
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv"]
+skips = ["B101"]  # assert used for tests
