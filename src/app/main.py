@@ -13,7 +13,11 @@ from app.api.middleware import LoggingMiddleware, RateLimitMiddleware, RequestId
 from app.core.config import settings
 from app.core.logging import get_logger, setup_logging
 from app.db.session import close_db, init_db
-from app.services.chat_runner import cleanup_stale_runs, start_periodic_cleanup, stop_periodic_cleanup
+from app.services.chat_runner import (
+    cleanup_stale_runs,
+    start_periodic_cleanup,
+    stop_periodic_cleanup,
+)
 from app.services.llm import close_providers, initialize_provider
 from app.services.redis_client import close_redis, init_redis
 
