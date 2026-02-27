@@ -75,6 +75,20 @@ run: ## Run FastAPI server (reload mode)
 
 dev: up wait-healthy run ## Start services and run server
 
+##@ Celery
+worker: ## Run Celery worker
+	uv run celery -A app.worker.celery_app worker --loglevel=info -Q default,generation
+
+worker-dev: ## Run Celery worker with auto-reload (dev mode)
+	uv run watchmedo auto-restart --directory=./src --pattern='*.py' --recursive -- \
+		celery -A app.worker.celery_app worker --loglevel=info -Q default,generation
+
+beat: ## Run Celery beat scheduler (for periodic tasks)
+	uv run celery -A app.worker.celery_app beat --loglevel=info
+
+flower: ## Run Flower monitoring UI (port 5555)
+	uv run celery -A app.worker.celery_app flower --port=5555
+
 ##@ Database
 migrate: ## Run database migrations
 	uv run alembic upgrade head

@@ -67,6 +67,12 @@ class Settings(BaseSettings):
     run_retry_max_delay_seconds: float = Field(default=30.0)  # max delay cap
     run_retry_exponential_base: float = Field(default=2.0)  # exponential backoff base
 
+    # Celery settings
+    celery_task_time_limit: int = Field(default=600)  # 10 min hard limit
+    celery_task_soft_time_limit: int = Field(default=540)  # 9 min soft limit
+    celery_worker_concurrency: int = Field(default=4)  # workers per process
+    use_celery: bool = Field(default=False)  # Use Celery for generation (vs asyncio)
+
     # Connection pools
     db_pool_size: int = Field(default=5)
     db_max_overflow: int = Field(default=10)
