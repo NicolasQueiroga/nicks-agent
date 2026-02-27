@@ -1,8 +1,9 @@
-"""FastAPI middleware for rate limiting and request tracking."""
+"""Pure ASGI middleware for rate limiting, request tracking, and logging."""
 
-from fastapi import HTTPException, Request, Response
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.requests import Request
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.core.json import json_dumps
 from app.core.logging import get_logger, set_request_id
 from app.core.security import get_client_identifier
 from app.services.redis_ratelimit import check_rate_limit
@@ -10,26 +11,37 @@ from app.services.redis_ratelimit import check_rate_limit
 logger = get_logger(__name__)
 
 
-class RequestIdMiddleware(BaseHTTPMiddleware):
-    """Middleware to add request ID to all requests."""
+class RequestIdMiddleware:
+    """Pure ASGI middleware to add request ID to all requests."""
 
-    async def dispatch(
-        self, request: Request, call_next: RequestResponseEndpoint
-    ) -> Response:
-        # Get or generate request ID
-        request_id = request.headers.get("X-Request-ID")
-        request_id = set_request_id(request_id)
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
 
-        # Add to response headers
-        response = await call_next(request)
-        response.headers["X-Request-ID"] = request_id
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
 
-        return response
+        # Extract request ID from headers
+        headers = dict(scope.get("headers", []))
+        request_id_header = headers.get(b"x-request-id")
+        incoming_id = request_id_header.decode() if request_id_header else None
+        request_id = set_request_id(incoming_id)
+
+        # Wrap send to inject X-Request-ID into response headers
+        async def send_with_request_id(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                headers.append((b"x-request-id", request_id.encode()))
+                message["headers"] = headers
+            await send(message)
+
+        await self.app(scope, receive, send_with_request_id)
 
 
-class RateLimitMiddleware(BaseHTTPMiddleware):
+class RateLimitMiddleware:
     """
-    Middleware for rate limiting.
+    Pure ASGI middleware for rate limiting.
 
     Applies rate limiting based on API key or IP address.
     Skips rate limiting for health check and docs endpoints.
@@ -37,16 +49,27 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     SKIP_PATHS = {"/health", "/docs", "/redoc", "/openapi.json"}
 
-    async def dispatch(
-        self, request: Request, call_next: RequestResponseEndpoint
-    ) -> Response:
-        # Skip rate limiting for certain paths
-        if request.url.path in self.SKIP_PATHS:
-            return await call_next(request)
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
 
-        # Get client identifier
-        # Note: We can't use the full auth flow here, so we use a simplified check
-        api_key = request.headers.get("X-API-Key")
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        # Skip rate limiting for certain paths
+        path = scope.get("path", "")
+        if path in self.SKIP_PATHS:
+            await self.app(scope, receive, send)
+            return
+
+        # Extract API key from headers
+        headers = dict(scope.get("headers", []))
+        api_key_header = headers.get(b"x-api-key")
+        api_key = api_key_header.decode() if api_key_header else None
+
+        # Build a minimal Request for get_client_identifier
+        request = Request(scope)
         identifier = get_client_identifier(request, api_key)
 
         # Check rate limit
@@ -56,49 +79,75 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             logger.warning(
                 "rate_limit_blocked",
                 identifier=identifier,
-                path=request.url.path,
+                path=path,
                 retry_after=retry_after,
             )
-            raise HTTPException(
-                status_code=429,
-                detail="Rate limit exceeded",
-                headers={
-                    "Retry-After": str(retry_after),
-                    "X-RateLimit-Remaining": "0",
-                },
+            # Send 429 response directly
+            body = json_dumps({"detail": "Rate limit exceeded"}).encode()
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 429,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"retry-after", str(retry_after).encode()),
+                        (b"x-ratelimit-remaining", b"0"),
+                        (b"content-length", str(len(body)).encode()),
+                    ],
+                }
             )
+            await send({"type": "http.response.body", "body": body})
+            return
 
-        # Process request
-        response = await call_next(request)
+        # Add rate limit header to response
+        async def send_with_ratelimit(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                headers.append((b"x-ratelimit-remaining", str(remaining).encode()))
+                message["headers"] = headers
+            await send(message)
 
-        # Add rate limit headers
-        response.headers["X-RateLimit-Remaining"] = str(remaining)
-
-        return response
+        await self.app(scope, receive, send_with_ratelimit)
 
 
-class LoggingMiddleware(BaseHTTPMiddleware):
-    """Middleware for request/response logging."""
+class LoggingMiddleware:
+    """Pure ASGI middleware for request/response logging."""
 
-    async def dispatch(
-        self, request: Request, call_next: RequestResponseEndpoint
-    ) -> Response:
-        # Log request
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        method = scope.get("method", "")
+        client = scope.get("client")
+        client_host = client[0] if client else "unknown"
+
         logger.info(
             "request_started",
-            method=request.method,
-            path=request.url.path,
-            client=request.client.host if request.client else "unknown",
+            method=method,
+            path=path,
+            client=client_host,
         )
 
-        response = await call_next(request)
+        status_code = 0
 
-        # Log response
-        logger.info(
-            "request_completed",
-            method=request.method,
-            path=request.url.path,
-            status_code=response.status_code,
-        )
+        async def send_with_logging(message: Message) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message.get("status", 0)
+            elif message["type"] == "http.response.body":
+                # Log completion only on final chunk (SSE-safe)
+                if not message.get("more_body", False):
+                    logger.info(
+                        "request_completed",
+                        method=method,
+                        path=path,
+                        status_code=status_code,
+                    )
+            await send(message)
 
-        return response
+        await self.app(scope, receive, send_with_logging)
