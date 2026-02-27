@@ -13,18 +13,14 @@ export function SettingsPage() {
     <div className="space-y-8">
       <div>
         <h1 className="text-3xl font-bold">Settings</h1>
-        <p className="text-muted-foreground">
-          System configuration and information
-        </p>
+        <p className="text-muted-foreground">System configuration and information</p>
       </div>
 
       {/* System Info */}
       <Card>
         <CardHeader>
           <CardTitle>System Information</CardTitle>
-          <CardDescription>
-            Current configuration and status
-          </CardDescription>
+          <CardDescription>Current configuration and status</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid gap-4 md:grid-cols-2">
@@ -58,9 +54,7 @@ export function SettingsPage() {
       <Card>
         <CardHeader>
           <CardTitle>LLM Configuration</CardTitle>
-          <CardDescription>
-            Language model provider settings
-          </CardDescription>
+          <CardDescription>Language model provider settings</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid gap-4 md:grid-cols-2">
@@ -86,9 +80,7 @@ export function SettingsPage() {
       <Card>
         <CardHeader>
           <CardTitle>API Information</CardTitle>
-          <CardDescription>
-            Endpoints and documentation
-          </CardDescription>
+          <CardDescription>Endpoints and documentation</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-2">
@@ -128,9 +120,7 @@ export function SettingsPage() {
       <Card>
         <CardHeader>
           <CardTitle>Coming Soon</CardTitle>
-          <CardDescription>
-            Features in development
-          </CardDescription>
+          <CardDescription>Features in development</CardDescription>
         </CardHeader>
         <CardContent>
           <ul className="list-disc list-inside space-y-1 text-sm text-muted-foreground">

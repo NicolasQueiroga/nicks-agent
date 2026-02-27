@@ -78,11 +78,7 @@ interface DropdownItemProps extends React.ButtonHTMLAttributes<HTMLButtonElement
   variant?: 'default' | 'destructive'
 }
 
-export function DropdownItem({
-  className,
-  variant = 'default',
-  ...props
-}: DropdownItemProps) {
+export function DropdownItem({ className, variant = 'default', ...props }: DropdownItemProps) {
   return (
     <button
       className={cn(

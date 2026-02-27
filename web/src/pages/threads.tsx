@@ -123,9 +123,7 @@ export function ThreadsPage() {
         {/* Users List */}
         <Card className="lg:col-span-1">
           <CardHeader className="pb-3">
-            <CardTitle className="text-sm font-medium">
-              Users ({users?.length || 0})
-            </CardTitle>
+            <CardTitle className="text-sm font-medium">Users ({users?.length || 0})</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             <Input
@@ -149,7 +147,9 @@ export function ThreadsPage() {
                       selectedUserId === user.id ? 'bg-muted' : ''
                     } ${!user.is_active ? 'opacity-60' : ''}`}
                   >
-                    <UserIcon className={`h-4 w-4 shrink-0 ${user.is_active ? 'text-muted-foreground' : 'text-amber-500'}`} />
+                    <UserIcon
+                      className={`h-4 w-4 shrink-0 ${user.is_active ? 'text-muted-foreground' : 'text-amber-500'}`}
+                    />
                     <span className="truncate flex-1">
                       {user.display_name || user.email || user.id.slice(0, 8)}
                     </span>
@@ -285,7 +285,9 @@ export function ThreadsPage() {
                           </Button>
                         </div>
                         <p className="whitespace-pre-wrap text-sm">{message.content}</p>
-                        <p className="mt-1 font-mono text-xs opacity-50">{message.id.slice(0, 8)}</p>
+                        <p className="mt-1 font-mono text-xs opacity-50">
+                          {message.id.slice(0, 8)}
+                        </p>
                       </div>
                     </div>
                   ))}

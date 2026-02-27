@@ -140,7 +140,7 @@ export function PlaygroundPage() {
       setStreamingContent('')
       try {
         await api.runs.cancel(currentRun.id)
-      } catch (e) {
+      } catch {
         // Ignore cancel errors
       }
     }
@@ -179,9 +179,7 @@ export function PlaygroundPage() {
       setCurrentRun(data.run)
 
       // Update user message with real data
-      setMessages((prev) =>
-        prev.map((m) => (m.id === tempMessage.id ? data.message : m))
-      )
+      setMessages((prev) => prev.map((m) => (m.id === tempMessage.id ? data.message : m)))
 
       // Connect to SSE stream for the run
       const eventSource = new EventSource(
@@ -198,8 +196,8 @@ export function PlaygroundPage() {
           const token = eventData.token || ''
           fullContent += token
           setStreamingContent(fullContent)
-        } catch (e) {
-          console.error('Error parsing token event:', e)
+        } catch (err) {
+          console.error('Error parsing token event:', err)
         }
       })
 
@@ -281,8 +279,8 @@ export function PlaygroundPage() {
               metadata: null,
             },
           ])
-        } catch (e) {
-          console.error('Error parsing error event:', e)
+        } catch (err) {
+          console.error('Error parsing error event:', err)
         }
       })
 
@@ -307,7 +305,7 @@ export function PlaygroundPage() {
               metadata: null,
             },
           ])
-        } catch (e) {
+        } catch {
           // Connection closed, just refetch
           refetchMessages()
         }
@@ -375,9 +373,7 @@ export function PlaygroundPage() {
         <Bot className="h-16 w-16 text-muted-foreground opacity-50" />
         <div className="text-center">
           <h2 className="text-xl font-semibold">No Admin User Found</h2>
-          <p className="text-muted-foreground">
-            Please complete the onboarding process first.
-          </p>
+          <p className="text-muted-foreground">Please complete the onboarding process first.</p>
         </div>
       </div>
     )
@@ -394,9 +390,7 @@ export function PlaygroundPage() {
         {/* Admin indicator */}
         <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2">
           <Shield className="h-4 w-4 text-primary" />
-          <span className="text-sm font-medium">
-            {adminUser.display_name || adminUser.email}
-          </span>
+          <span className="text-sm font-medium">{adminUser.display_name || adminUser.email}</span>
           <Badge variant="default" className="text-xs">
             Admin
           </Badge>
@@ -430,15 +424,13 @@ export function PlaygroundPage() {
                 >
                   <div
                     className={`max-w-[80%] rounded-lg px-4 py-2 ${
-                      message.role === 'user'
-                        ? 'bg-primary text-primary-foreground'
-                        : 'bg-muted'
+                      message.role === 'user' ? 'bg-primary text-primary-foreground' : 'bg-muted'
                     } ${message.status === 'partial' ? 'opacity-70 border-l-2 border-amber-500' : ''}`}
                   >
-                    <div className={`prose prose-sm dark:prose-invert max-w-none ${message.status === 'partial' ? 'italic' : ''} ${message.role === 'user' ? 'prose-invert' : ''}`}>
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                        {message.content}
-                      </ReactMarkdown>
+                    <div
+                      className={`prose prose-sm dark:prose-invert max-w-none ${message.status === 'partial' ? 'italic' : ''} ${message.role === 'user' ? 'prose-invert' : ''}`}
+                    >
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
                     </div>
                     <p className="mt-1 text-xs opacity-50">
                       {new Date(message.created_at).toLocaleTimeString()}
@@ -453,9 +445,7 @@ export function PlaygroundPage() {
                 <div className="flex justify-start">
                   <div className="max-w-[80%] rounded-lg px-4 py-2 bg-muted">
                     <div className="prose prose-sm dark:prose-invert max-w-none">
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                        {streamingContent}
-                      </ReactMarkdown>
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamingContent}</ReactMarkdown>
                     </div>
                     <Loader2 className="h-4 w-4 animate-spin mt-2" />
                   </div>

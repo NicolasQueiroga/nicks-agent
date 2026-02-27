@@ -19,13 +19,13 @@ export function LoginPage() {
     try {
       // Store the key first
       localStorage.setItem('apiKey', apiKey)
-      
+
       // Test the key by calling an authenticated endpoint
       await api.users.list()
-      
+
       // Redirect to dashboard
       navigate('/')
-    } catch (err) {
+    } catch {
       localStorage.removeItem('apiKey')
       setError('Invalid API key. Please check and try again.')
     } finally {
@@ -39,9 +39,7 @@ export function LoginPage() {
         <CardHeader className="text-center">
           <div className="mx-auto mb-4 h-12 w-12 rounded-xl bg-primary" />
           <CardTitle className="text-2xl">Nick's API Admin</CardTitle>
-          <CardDescription>
-            Enter your admin API key to access the dashboard
-          </CardDescription>
+          <CardDescription>Enter your admin API key to access the dashboard</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -53,9 +51,7 @@ export function LoginPage() {
                 onChange={(e) => setApiKey(e.target.value)}
                 required
               />
-              {error && (
-                <p className="text-sm text-destructive">{error}</p>
-              )}
+              {error && <p className="text-sm text-destructive">{error}</p>}
             </div>
             <Button type="submit" className="w-full" disabled={loading}>
               {loading ? 'Verifying...' : 'Login'}

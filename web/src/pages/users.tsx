@@ -296,7 +296,10 @@ export function UsersPage() {
                               Regenerate Key
                             </DropdownItem>
                             <DropdownSeparator />
-                            <DropdownItem variant="destructive" onClick={() => setConfirmDelete(user)}>
+                            <DropdownItem
+                              variant="destructive"
+                              onClick={() => setConfirmDelete(user)}
+                            >
                               <Trash2 className="mr-2 h-4 w-4" />
                               Delete User
                             </DropdownItem>

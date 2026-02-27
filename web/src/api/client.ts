@@ -30,10 +30,7 @@ class ApiError extends Error {
   }
 }
 
-async function request<T>(
-  endpoint: string,
-  options: RequestInit = {}
-): Promise<T> {
+async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   // Priority: 1) Build-time env var, 2) localStorage (dev fallback)
   const apiKey = INTERNAL_API_KEY || localStorage.getItem('apiKey')
 
@@ -63,7 +60,8 @@ export const health = {
 
 // Onboarding
 export const onboarding = {
-  status: () => request<{ needs_onboarding: boolean; has_admin: boolean }>('/v1/users/onboarding/status'),
+  status: () =>
+    request<{ needs_onboarding: boolean; has_admin: boolean }>('/v1/users/onboarding/status'),
   setup: (data: CreateUserRequest) =>
     request<UserWithKey>('/v1/users/onboarding/setup', {
       method: 'POST',
@@ -92,14 +90,10 @@ export const users = {
     request<{ api_key: string }>(`/v1/users/${id}/regenerate-key`, {
       method: 'POST',
     }),
-  activate: (id: string) =>
-    request<User>(`/v1/users/${id}/activate`, { method: 'PATCH' }),
-  deactivate: (id: string) =>
-    request<User>(`/v1/users/${id}/deactivate`, { method: 'PATCH' }),
-  promote: (id: string) =>
-    request<User>(`/v1/users/${id}/promote`, { method: 'PATCH' }),
-  demote: (id: string) =>
-    request<User>(`/v1/users/${id}/demote`, { method: 'PATCH' }),
+  activate: (id: string) => request<User>(`/v1/users/${id}/activate`, { method: 'PATCH' }),
+  deactivate: (id: string) => request<User>(`/v1/users/${id}/deactivate`, { method: 'PATCH' }),
+  promote: (id: string) => request<User>(`/v1/users/${id}/promote`, { method: 'PATCH' }),
+  demote: (id: string) => request<User>(`/v1/users/${id}/demote`, { method: 'PATCH' }),
 }
 
 // Threads
@@ -124,16 +118,13 @@ export const threads = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
-  delete: (id: string) =>
-    request<void>(`/v1/threads/${id}`, { method: 'DELETE' }),
+  delete: (id: string) => request<void>(`/v1/threads/${id}`, { method: 'DELETE' }),
 }
 
 // Messages
 export const messages = {
   list: (threadId: string, limit = 50, offset = 0) =>
-    request<Message[]>(
-      `/v1/threads/${threadId}/messages?limit=${limit}&offset=${offset}`
-    ),
+    request<Message[]>(`/v1/threads/${threadId}/messages?limit=${limit}&offset=${offset}`),
   create: (threadId: string, content: string) =>
     request<{ message: Message; run: Run }>(`/v1/threads/${threadId}/messages`, {
       method: 'POST',
@@ -166,10 +157,8 @@ export const runs = {
     return request<{ count: number }>(`/v1/runs/count${qs ? `?${qs}` : ''}`)
   },
   get: (id: string) => request<Run>(`/v1/runs/${id}`),
-  cancel: (id: string) =>
-    request<Run>(`/v1/runs/${id}/cancel`, { method: 'POST' }),
-  retry: (id: string) =>
-    request<Run>(`/v1/runs/${id}/retry`, { method: 'POST' }),
+  cancel: (id: string) => request<Run>(`/v1/runs/${id}/cancel`, { method: 'POST' }),
+  retry: (id: string) => request<Run>(`/v1/runs/${id}/retry`, { method: 'POST' }),
 }
 
 export const api = {

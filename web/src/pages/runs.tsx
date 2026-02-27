@@ -71,7 +71,11 @@ export function RunsPage() {
       }),
   })
 
-  const { data: runs, isLoading, refetch } = useQuery({
+  const {
+    data: runs,
+    isLoading,
+    refetch,
+  } = useQuery({
     queryKey: ['runs', statusFilter, threadFilter, limit, offset],
     queryFn: () =>
       api.runs.list({
@@ -270,14 +274,25 @@ export function RunsPage() {
                           {duration !== null ? `${duration}s` : '-'}
                         </td>
                         <td className="px-6 py-4 text-right">
-                          <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+                          <div
+                            className="flex justify-end gap-1"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             {(run.status === 'queued' || run.status === 'running') && (
-                              <Button variant="ghost" size="sm" onClick={() => setConfirmCancel(run)}>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setConfirmCancel(run)}
+                              >
                                 <XCircle className="h-4 w-4" />
                               </Button>
                             )}
                             {run.status === 'failed' && (
-                              <Button variant="ghost" size="sm" onClick={() => setConfirmRetry(run)}>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setConfirmRetry(run)}
+                              >
                                 <RotateCcw className="h-4 w-4" />
                               </Button>
                             )}

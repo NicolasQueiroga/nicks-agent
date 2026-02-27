@@ -71,10 +71,7 @@ export function usePagination(
   const nextPage = useCallback(() => setPage(page + 1), [setPage, page])
   const prevPage = useCallback(() => setPage(Math.max(1, page - 1)), [setPage, page])
 
-  const getParam = useCallback(
-    (key: string) => searchParams.get(key),
-    [searchParams]
-  )
+  const getParam = useCallback((key: string) => searchParams.get(key), [searchParams])
 
   const setParam = useCallback(
     (key: string, value: string | null) => {

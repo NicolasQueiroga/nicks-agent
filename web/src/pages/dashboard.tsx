@@ -47,9 +47,7 @@ export function DashboardPage() {
     <div className="space-y-8">
       <div>
         <h1 className="text-3xl font-bold">Dashboard</h1>
-        <p className="text-muted-foreground">
-          Overview of your Nick's API instance
-        </p>
+        <p className="text-muted-foreground">Overview of your Nick's API instance</p>
       </div>
 
       {/* Health Status */}
@@ -109,9 +107,7 @@ export function DashboardPage() {
           <CardTitle className="text-lg">Recent Activity</CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="text-sm text-muted-foreground">
-            Activity feed coming soon...
-          </p>
+          <p className="text-sm text-muted-foreground">Activity feed coming soon...</p>
         </CardContent>
       </Card>
     </div>
