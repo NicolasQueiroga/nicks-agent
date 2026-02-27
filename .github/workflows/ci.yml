@@ -48,6 +48,9 @@ jobs:
           version: "0.9"
           enable-cache: false
 
+      - name: Install dependencies
+        run: uv sync
+
       - name: Type check (mypy)
         run: uv run mypy src/ --ignore-missing-imports || echo "::warning::Mypy found type errors (non-blocking)"
         continue-on-error: true
@@ -88,6 +91,9 @@ jobs:
         with:
           version: "0.9"
           enable-cache: false
+
+      - name: Install dependencies
+        run: uv sync
 
       - name: Run tests
         env:

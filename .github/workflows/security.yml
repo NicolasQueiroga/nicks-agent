@@ -30,6 +30,7 @@ jobs:
         uses: github/codeql-action/analyze@v3
         with:
           category: "/language:python"
+        continue-on-error: true  # Don't fail if code scanning not enabled
 
   dependency-audit:
     name: Dependency Audit
