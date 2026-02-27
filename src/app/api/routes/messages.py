@@ -302,9 +302,7 @@ async def create_message_simple(
     """
     thread = await _resolve_thread_for_simple_request(db, api_key, user, thread_id)
 
-    response = await _create_message_internal(
-        thread.id, payload, db, user, idempotency_key
-    )
+    response = await _create_message_internal(thread.id, payload, db, user, idempotency_key)
 
     if stream is None:
         accept = http_request.headers.get("accept", "")

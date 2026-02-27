@@ -116,14 +116,28 @@ test-cov: ## Run tests with coverage
 	uv run pytest tests/ --cov=src/app --cov-report=term-missing --ignore=tests/test_llm_providers.py
 
 ##@ Code Quality
-lint: ## Run linter (ruff)
+lint: ## Run linter (ruff check)
 	uv run ruff check src/ tests/
 
-format: ## Format code (ruff)
+format: ## Format code (ruff format + fix)
 	uv run ruff check src/ tests/ --fix
 	uv run ruff format src/ tests/
 
-check: lint test ## Run linter and tests
+format-check: ## Check formatting without changes
+	uv run ruff format --check src/ tests/
+
+typecheck: ## Run type checker (mypy) - warnings only for now
+	uv run mypy src/ --ignore-missing-imports || true
+
+security: ## Run security checks (bandit)
+	uv run bandit -r src/ -c pyproject.toml
+
+deadcode: ## Find dead code (vulture)
+	uv run vulture src/ --min-confidence 80
+
+quality: lint format-check typecheck ## Run all quality checks (no tests)
+
+check: quality test ## Run all checks including tests
 
 ##@ Cleanup
 clean: ## Remove python cache files
