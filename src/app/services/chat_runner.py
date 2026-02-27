@@ -1,6 +1,7 @@
 """Chat generation runner with Redis event streaming."""
 
 import asyncio
+import contextlib
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -16,8 +17,19 @@ from app.services.llm.selector import stream_with_fallback
 from app.services.redis_cache import compute_prompt_hash, get_cached_response, set_cached_response
 from app.services.redis_events import emit_event
 from app.services.redis_memory import get_or_load_messages, sync_message_to_memory
+from app.services.run_lock import (
+    clear_cancellation,
+    is_cancellation_requested,
+    release_run_lock,
+)
 
 logger = get_logger(__name__)
+
+
+class CancellationError(Exception):
+    """Raised when a run is cancelled by the user."""
+
+    pass
 
 
 async def _update_run_status(
@@ -95,8 +107,17 @@ async def run_generation(
             # Check if already completed (idempotency)
             result = await db.execute(select(Run.status).where(Run.id == run_id))
             current_status = result.scalar()
-            if current_status in ("completed", "failed"):
+            if current_status in ("completed", "failed", "cancelled"):
                 logger.info("run_already_finished", run_id=run_id, status=current_status)
+                return
+
+            # Check if cancellation was requested before we started
+            if await is_cancellation_requested(run_id):
+                logger.info("run_cancelled_before_start", run_id=run_id)
+                await _update_run_status(db, run_id, "cancelled", error="Cancelled before start", finished=True)
+                await emit_event(run_id, "run.cancelled", {"run_id": run_id}, 1)
+                await release_run_lock(thread_id, run_id)
+                await clear_cancellation(run_id)
                 return
 
             # Update status to running
@@ -141,6 +162,11 @@ async def run_generation(
                 # Stream cached response as tokens (for consistent client behavior)
                 words = cached_response.split(" ")
                 for i, word in enumerate(words):
+                    # Check for cancellation
+                    if await is_cancellation_requested(run_id):
+                        logger.info("run_cancelled_during_cache_stream", run_id=run_id)
+                        raise CancellationError("Run cancelled by user")
+
                     token = f" {word}" if i > 0 else word
                     seq += 1
                     await emit_event(run_id, "assistant.token", {"token": token}, seq)
@@ -160,12 +186,21 @@ async def run_generation(
                     seq,
                 )
 
-                # Stream tokens
+                # Stream tokens with cancellation check
                 try:
+                    token_count = 0
                     async for token in token_stream:
+                        # Check for cancellation every 10 tokens (balance responsiveness vs overhead)
+                        token_count += 1
+                        if token_count % 10 == 0 and await is_cancellation_requested(run_id):
+                            logger.info("run_cancelled_during_stream", run_id=run_id)
+                            raise CancellationError("Run cancelled by user")
+
                         seq += 1
                         await emit_event(run_id, "assistant.token", {"token": token}, seq)
                         assistant_content += token
+                except CancellationError:
+                    raise
                 except Exception as e:
                     logger.error("token_stream_error", run_id=run_id, error=str(e))
                     raise
@@ -248,6 +283,29 @@ async def run_generation(
                 content_length=len(assistant_content),
             )
 
+            # Release the run lock
+            await release_run_lock(thread_id, run_id)
+
+    except CancellationError:
+        # Handle cancellation
+        logger.info("run_cancelled", run_id=run_id)
+
+        try:
+            async with get_db_context() as db:
+                await _update_run_status(
+                    db, run_id, "cancelled", error="Cancelled by user", finished=True
+                )
+        except Exception as db_error:
+            logger.error("run_status_update_failed", run_id=run_id, error=str(db_error))
+
+        # Emit cancellation event
+        seq += 1
+        await emit_event(run_id, "run.cancelled", {"run_id": run_id}, seq)
+
+        # Clean up
+        await release_run_lock(thread_id, run_id)
+        await clear_cancellation(run_id)
+
     except Exception as e:
         logger.error("run_failed", run_id=run_id, error=str(e))
 
@@ -263,6 +321,9 @@ async def run_generation(
         await emit_event(run_id, "error", {"error": str(e)}, seq)
         seq += 1
         await emit_event(run_id, "run.failed", {"run_id": run_id, "error": str(e)}, seq)
+
+        # Release the run lock
+        await release_run_lock(thread_id, run_id)
 
 
 def start_generation_task(run_id: str, thread_id: str) -> asyncio.Task[None]:
@@ -297,6 +358,7 @@ def _task_done_callback(task: asyncio.Task[None], run_id: str) -> None:
 # Run cleanup (startup + periodic)
 # ---------------------------------------------------------------------------
 
+
 async def cleanup_stale_runs() -> None:
     """
     Mark any runs stuck in 'queued' or 'running' as 'failed'.
@@ -326,14 +388,12 @@ async def cleanup_stale_runs() -> None:
             )
             # Emit run.failed events so SSE clients get a clean termination
             for run_id in failed_ids:
-                try:
+                with contextlib.suppress(Exception):  # Redis may not be available yet
                     await emit_event(
                         run_id,
                         "run.failed",
                         {"error": "Server restarted before completion", "run_id": run_id},
                     )
-                except Exception:
-                    pass  # Redis may not be available yet
         else:
             logger.info("no_stale_runs_found")
 
@@ -393,14 +453,12 @@ async def _periodic_run_cleanup(
                         run_ids=timed_out_ids[:20],
                     )
                     for run_id in timed_out_ids:
-                        try:
+                        with contextlib.suppress(Exception):
                             await emit_event(
                                 run_id,
                                 "run.failed",
                                 {"error": "Stale run timeout", "run_id": run_id},
                             )
-                        except Exception:
-                            pass
                 else:
                     logger.debug("periodic_cleanup_sweep", cleaned=0)
 
@@ -436,9 +494,7 @@ async def stop_periodic_cleanup() -> None:
     global _cleanup_task
     if _cleanup_task is not None and not _cleanup_task.done():
         _cleanup_task.cancel()
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await _cleanup_task
-        except asyncio.CancelledError:
-            pass
         _cleanup_task = None
         logger.info("periodic_cleanup_stopped")

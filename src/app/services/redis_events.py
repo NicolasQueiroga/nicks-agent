@@ -1,6 +1,5 @@
 """Redis Streams for SSE event coordination."""
 
-import asyncio
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
