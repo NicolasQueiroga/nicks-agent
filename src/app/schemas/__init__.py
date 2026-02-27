@@ -4,14 +4,22 @@ from app.schemas.api import (
     CreateMessageRequest,
     CreateMessageResponse,
     CreateThreadRequest,
+    CreateUserRequest,
     ErrorResponse,
     HealthResponse,
     MessageResponse,
+    RegenerateKeyResponse,
     RunResponse,
     ThreadResponse,
+    UserResponse,
+    UserWithKeyResponse,
 )
 
 __all__ = [
+    "CreateUserRequest",
+    "UserResponse",
+    "UserWithKeyResponse",
+    "RegenerateKeyResponse",
     "CreateThreadRequest",
     "CreateMessageRequest",
     "ThreadResponse",
