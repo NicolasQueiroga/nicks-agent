@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.2.0...v0.2.1) (2026-02-27)
+
+
+### Bug Fixes
+
+* **ci:** trigger CI on release-please branch pushes ([#10](https://github.com/NicolasQueiroga/nicks-agent/issues/10)) ([1c5428f](https://github.com/NicolasQueiroga/nicks-agent/commit/1c5428f6740abbaee749c6f983069924d5289e88))
+
 ## [0.2.0](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.1.0...v0.2.0) (2026-02-27)
 
 
