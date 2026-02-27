@@ -3,9 +3,7 @@ name: Web CI
 on:
   push:
     branches: [main]
-    paths:
-      - 'web/**'
-      - '.github/workflows/web.yml'
+    # Run on all main pushes to ensure releases are tested
   pull_request:
     branches: [main]
     paths:
