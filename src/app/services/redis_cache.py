@@ -1,8 +1,9 @@
 """Redis caching for LLM responses."""
 
 import hashlib
-import json
 from typing import Any
+
+import orjson
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -31,8 +32,8 @@ def compute_prompt_hash(messages: list[dict[str, Any]]) -> str:
     for msg in messages:
         normalized.append({"role": msg.get("role", ""), "content": msg.get("content", "")})
 
-    content = json.dumps(normalized, sort_keys=True, ensure_ascii=True)
-    return hashlib.sha256(content.encode()).hexdigest()[:32]  # Use first 32 chars
+    content = orjson.dumps(normalized, option=orjson.OPT_SORT_KEYS)
+    return hashlib.sha256(content).hexdigest()[:32]  # Use first 32 chars
 
 
 async def get_cached_response(prompt_hash: str) -> str | None:
@@ -100,11 +101,13 @@ async def get_cache_stats() -> dict[str, Any]:
     redis = await get_redis()
     info = await redis.info("stats")
 
-    # Count cache keys
-    keys = await redis.keys("cache:llm:*")
+    # Count cache keys using SCAN (non-blocking, unlike KEYS)
+    count = 0
+    async for _ in redis.scan_iter(match="cache:llm:*", count=100):
+        count += 1
 
     return {
-        "cache_keys": len(keys),
+        "cache_keys": count,
         "keyspace_hits": info.get("keyspace_hits", 0),
         "keyspace_misses": info.get("keyspace_misses", 0),
     }
