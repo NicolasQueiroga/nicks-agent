@@ -20,7 +20,7 @@ jobs:
           package-name: nicks-api
 
       # If a release was created, build and push Docker image
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         if: ${{ steps.release.outputs.release_created }}
 
       - name: Set up Docker Buildx
