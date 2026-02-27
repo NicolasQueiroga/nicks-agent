@@ -12,29 +12,31 @@ Here’s the updated **production-heavyweight TODO**, with the **ephemeral sandb
 
 ---
 
-## Phase 1 — Core DB + API primitives (already done in your v1)
+## Phase 1 — Core DB + API primitives ✅
 
 * [x] Threads, messages, runs, run_events, memory_items placeholder
 * [x] SSE via Redis Streams (resume from Last-Event-ID)
 * [x] Redis: rate limit, cache, short-term message list
 * [x] Local-first LLM provider with OpenAI fallback + stub
-* [x] API-key middleware
+* [x] API-key middleware (admin + per-user keys)
 * [x] Alembic + pgvector extension
+* [x] User system with main thread per user
+* [x] Simplified API: `POST /v1/messages` (uses main thread by default)
 
 ---
 
-## Phase 2 — Run lifecycle hardening
+## Phase 2 — Run lifecycle hardening ✅
 
-* [ ] Idempotency: `Idempotency-Key` on `POST /messages` → return same run_id
-* [ ] One active run per thread:
+* [x] Idempotency: `Idempotency-Key` on `POST /messages` → return same run_id
+* [x] One active run per thread:
 
-  * [ ] Redis lock: `lock:thread:{thread_id}:run`
-  * [ ] Policy: reject / queue / cancel-previous
-* [ ] Run cancellation:
+  * [x] Redis lock: `lock:thread:{thread_id}:run`
+  * [x] Policy: cancel-previous (new message cancels in-progress run)
+* [x] Run cancellation:
 
-  * [ ] `POST /v1/runs/{run_id}/cancel`
-  * [ ] cancel flag stored (Redis + DB) and checked in generation loop
-  * [ ] emit `run.cancelled`
+  * [x] `POST /v1/runs/{run_id}/cancel`
+  * [x] cancel flag stored in Redis and checked in generation loop
+  * [x] emit `run.cancelled`
 * [ ] Retry policy for transient failures:
 
   * [ ] retry count metadata
@@ -296,6 +298,32 @@ Add TODOs:
 * [ ] rolling deploy strategy
 * [ ] log aggregation (Loki/ELK) optional
 * [ ] metrics stack (Prometheus/Grafana) optional
+
+---
+
+## Architecture Refactoring (when needed)
+
+**Current structure is fine for now.** Refactor when:
+
+* [ ] `models.py` exceeds 500 lines → Split into `db/models/` directory
+* [ ] Adding tools system (Phase 7) → Create `services/tools/` directory
+* [ ] Adding memory/RAG (Phase 6) → Create `services/memory/` directory
+* [ ] Redis files become hard to manage → Group into `services/redis/` directory
+
+**Recommended future structure:**
+```
+services/
+├── redis/           # Group all Redis services
+│   ├── client.py
+│   ├── cache.py
+│   ├── events.py
+│   ├── memory.py
+│   └── ratelimit.py
+├── llm/             # Already good
+├── runs/            # Group run-related (runner, locking, cancellation)
+├── tools/           # Future: tool execution
+└── memory/          # Future: pgvector RAG
+```
 
 ---
 
