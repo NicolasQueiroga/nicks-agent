@@ -1,8 +1,8 @@
 """Run endpoints with SSE streaming."""
 
-import json
-
 from fastapi import APIRouter, HTTPException, Request
+
+from app.core.json import json_dumps
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 
@@ -105,7 +105,7 @@ async def stream_run_events(
             ):
                 # Format as SSE
                 event_type = event.get("type", "message")
-                event_data = json.dumps(event.get("data", {}))
+                event_data = json_dumps(event.get("data", {}))
 
                 # SSE format: id, event, data (each on separate lines)
                 yield f"id: {entry_id}\n"
@@ -120,7 +120,7 @@ async def stream_run_events(
         except Exception as e:
             logger.error("sse_stream_error", run_id=run_id, error=str(e))
             # Send error event
-            error_data = json.dumps({"error": str(e)})
+            error_data = json_dumps({"error": str(e)})
             yield "event: error\n"
             yield f"data: {error_data}\n\n"
 

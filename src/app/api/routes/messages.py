@@ -81,7 +81,6 @@ async def create_message(
 
     # Commit before starting background task
     await db.commit()
-    await db.refresh(message)
 
     logger.info(
         "message_created",

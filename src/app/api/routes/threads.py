@@ -33,6 +33,7 @@ async def create_thread(
     thread = Thread(title=request.title)
     db.add(thread)
     await db.flush()
+    await db.commit()
     await db.refresh(thread)
 
     logger.info("thread_created", thread_id=thread.id, title=thread.title)
