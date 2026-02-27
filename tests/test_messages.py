@@ -20,11 +20,12 @@ class MockThread:
 class MockMessage:
     """Mock Message model."""
 
-    def __init__(self, thread_id, role="user", content="Test"):
+    def __init__(self, thread_id, role="user", content="Test", status="completed"):
         self.id = str(uuid4())
         self.thread_id = thread_id
         self.role = role
         self.content = content
+        self.status = status
         self.created_at = datetime.now(UTC)
         self.metadata_ = None
 
@@ -182,7 +183,10 @@ async def test_create_message_success(mock_db, mock_redis, monkeypatch):
         if hasattr(obj, "role"):  # It's a message
             obj.id = mock_message.id
             obj.created_at = mock_message.created_at
-        elif hasattr(obj, "status"):  # It's a run
+            obj.status = mock_message.status
+        if (
+            hasattr(obj, "status") and hasattr(obj, "thread_id") and not hasattr(obj, "role")
+        ):  # It's a run
             obj.id = mock_run.id
             obj.created_at = mock_run.created_at
 

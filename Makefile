@@ -89,6 +89,19 @@ beat: ## Run Celery beat scheduler (for periodic tasks)
 flower: ## Run Flower monitoring UI (port 5555)
 	uv run celery -A app.worker.celery_app flower --port=5555
 
+##@ Web Dashboard
+web-install: ## Install web dashboard dependencies
+	cd web && npm install
+
+web: ## Run web dashboard dev server (port 3000)
+	cd web && npm run dev
+
+web-build: ## Build web dashboard for production
+	cd web && npm run build
+
+web-preview: ## Preview production build
+	cd web && npm run preview
+
 ##@ Database
 migrate: ## Run database migrations
 	uv run alembic upgrade head

@@ -151,6 +151,7 @@ async def _create_message_internal(
                         thread_id=message.thread_id,
                         role=message.role,
                         content=message.content,
+                        status=message.status,
                         created_at=message.created_at,
                         metadata=message.metadata_,
                     ),
@@ -247,6 +248,7 @@ async def _create_message_internal(
             thread_id=message.thread_id,
             role=message.role,
             content=message.content,
+            status=message.status,
             created_at=message.created_at,
             metadata=message.metadata_,
         ),
@@ -406,6 +408,7 @@ async def list_messages(
             thread_id=m.thread_id,
             role=m.role,
             content=m.content,
+            status=m.status,
             created_at=m.created_at,
             metadata=m.metadata_,
         )

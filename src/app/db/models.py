@@ -52,6 +52,7 @@ class User(Base):
 
     # Status
     is_active: Mapped[bool] = mapped_column(Boolean, server_default="true", nullable=False)
+    is_admin: Mapped[bool] = mapped_column(Boolean, server_default="false", nullable=False)
 
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(
@@ -178,6 +179,11 @@ class Message(Base):
         nullable=False,
     )  # 'user', 'assistant', 'system'
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20),
+        server_default="completed",
+        nullable=False,
+    )  # 'completed', 'partial' (cancelled/interrupted)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

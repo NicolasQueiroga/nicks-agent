@@ -290,10 +290,36 @@ async def run_generation(
 
     except CancellationError:
         # Handle cancellation
-        logger.info("run_cancelled", run_id=run_id)
+        logger.info("run_cancelled", run_id=run_id, partial_content_length=len(assistant_content))
 
         try:
             async with get_db_context() as db:
+                # Save partial message if there's any content
+                if assistant_content:
+                    # Get run's started_at for proper message ordering
+                    run_result = await db.execute(select(Run.started_at).where(Run.id == run_id))
+                    run_started_at = run_result.scalar_one_or_none()
+
+                    partial_message = Message(
+                        thread_id=thread_id,
+                        role="assistant",
+                        content=assistant_content,
+                        status="partial",
+                        metadata_={"run_id": run_id, "cancelled": True},
+                    )
+                    # Use run's started_at for proper ordering (before the override message)
+                    if run_started_at:
+                        partial_message.created_at = run_started_at
+                    db.add(partial_message)
+                    await db.flush()
+
+                    logger.info(
+                        "partial_message_saved",
+                        run_id=run_id,
+                        message_id=partial_message.id,
+                        content_length=len(assistant_content),
+                    )
+
                 await _update_run_status(
                     db, run_id, "cancelled", error="Cancelled by user", finished=True
                 )

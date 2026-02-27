@@ -1,13 +1,27 @@
-name: CI
+name: API CI
 
 on:
   push:
     branches: [main, release-please--branches--main]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'alembic/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/workflows/ci.yml'
   pull_request:
     branches: [main]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'alembic/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/workflows/ci.yml'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: api-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:

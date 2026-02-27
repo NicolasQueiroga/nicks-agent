@@ -45,6 +45,35 @@ Here’s the updated **production-heavyweight TODO**, with the **ephemeral sandb
 
 ---
 
+## Phase 2.5 — Admin Dashboard ✅
+
+**React + TypeScript + Vite admin interface for managing the API.**
+
+* [x] Authentication & onboarding flow
+* [x] First admin user creation with `is_admin` flag
+* [x] Dashboard with overview stats
+* [x] Users page with pagination, details panel, activate/deactivate
+* [x] Threads page with message viewer and deep linking
+* [x] Runs page with status filtering
+* [x] Playground for testing chat:
+  * [x] SSE streaming with real-time tokens
+  * [x] Send/Stop button toggle
+  * [x] Override running generation
+  * [x] Partial message saving (ChatGPT-style)
+  * [x] Markdown rendering
+  * [x] Auto-resizing textarea
+* [x] URL-based state for shareable links
+* [x] Reusable UI components (Pagination, Dropdown, Dialog)
+
+**Pending:**
+* [ ] Slash commands, file/image/audio upload
+* [ ] Settings page for LLM provider config
+* [ ] Promote/demote admin UI
+
+See `web/TODO.md` for detailed frontend roadmap.
+
+---
+
 ## Phase 3 — Celery migration (API thin, workers do the work)
 
 **Replace in-process asyncio background generation with Celery tasks.**

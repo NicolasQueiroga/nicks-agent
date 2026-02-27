@@ -96,6 +96,97 @@ def calculate_retry_delay(retry_count: int) -> float:
     return min(delay, settings.run_retry_max_delay_seconds)
 
 
+@router.get("/count")
+async def count_runs(
+    db: DbSession,
+    api_key: ApiKey,
+    user: CurrentUser,
+    status: str | None = None,
+    thread_id: str | None = None,
+) -> dict[str, int]:
+    """Count total runs with optional filters."""
+    from sqlalchemy import func
+
+    from app.db.models import Thread
+
+    query = select(func.count(Run.id))
+
+    if status:
+        query = query.where(Run.status == status)
+    if thread_id:
+        query = query.where(Run.thread_id == thread_id)
+
+    if not is_admin_key(api_key):
+        if user is None:
+            return {"count": 0}
+        query = query.join(Thread).where(Thread.user_id == user.id)
+
+    result = await db.execute(query)
+    count = result.scalar() or 0
+
+    return {"count": count}
+
+
+@router.get("", response_model=list[RunResponse])
+async def list_runs(
+    db: DbSession,
+    api_key: ApiKey,
+    user: CurrentUser,
+    status: str | None = None,
+    thread_id: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[RunResponse]:
+    """
+    List runs with optional filters.
+
+    Admin can see all runs. Users can only see runs from their own threads.
+
+    Args:
+        db: Database session
+        api_key: API key
+        user: The current user (or None for admin)
+        status: Filter by status (queued, running, completed, failed, cancelled)
+        thread_id: Filter by thread ID
+        limit: Max results (default 50, max 100)
+        offset: Pagination offset
+
+    Returns:
+        List of runs
+    """
+    from sqlalchemy import select
+    from sqlalchemy.orm import joinedload
+
+    from app.core.security import is_admin_key
+    from app.db.models import Run, Thread
+
+    # Cap limit
+    limit = min(limit, 100)
+
+    # Build query
+    query = select(Run).options(joinedload(Run.thread)).order_by(Run.created_at.desc())
+
+    # Apply filters
+    if status:
+        query = query.where(Run.status == status)
+    if thread_id:
+        query = query.where(Run.thread_id == thread_id)
+
+    # Non-admin can only see their own runs
+    if not is_admin_key(api_key):
+        if user is None:
+            return []
+        query = query.join(Thread).where(Thread.user_id == user.id)
+
+    # Pagination
+    query = query.offset(offset).limit(limit)
+
+    result = await db.execute(query)
+    runs = result.scalars().unique().all()
+
+    return [_build_run_response(run) for run in runs]
+
+
 @router.get("/{run_id}", response_model=RunResponse)
 async def get_run(
     run_id: str,
