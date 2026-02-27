@@ -43,9 +43,10 @@ services:
     environment:
       - ENV=development
       - LOG_LEVEL=INFO
-      - NICKS_API_KEY=${NICKS_API_KEY:-dev-api-key-change-me}
+      - API_KEY=${API_KEY:-dev-api-key-change-me}
       - DATABASE_URL=postgresql+asyncpg://postgres:postgres@postgres:5432/nicks_api
       - REDIS_URL=redis://redis:6379/0
+      - USE_CELERY=true
       # LLM Configuration - uncomment as needed
       # For Ollama running on host:
       # - LOCAL_LLM_BASE_URL=http://host.docker.internal:11434/v1
@@ -65,6 +66,34 @@ services:
     restart: unless-stopped
     profiles:
       - api
+
+  # Celery worker (optional - use `docker compose --profile worker up`)
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nicks-api-worker
+    command: celery -A app.worker.celery_app worker --loglevel=info -Q default,generation
+    environment:
+      - ENV=development
+      - LOG_LEVEL=INFO
+      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@postgres:5432/nicks_api
+      - REDIS_URL=redis://redis:6379/0
+      # LLM Configuration - same as API
+      # - LOCAL_LLM_BASE_URL=http://host.docker.internal:11434/v1
+      # - LOCAL_LLM_MODEL=llama3.2
+      # - OPENAI_API_KEY=${OPENAI_API_KEY}
+      # - OPENAI_MODEL=gpt-4o-mini
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    profiles:
+      - worker
 
 volumes:
   postgres_data:

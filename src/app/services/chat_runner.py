@@ -328,20 +328,43 @@ async def run_generation(
         await release_run_lock(thread_id, run_id)
 
 
-def start_generation_task(run_id: str, thread_id: str) -> asyncio.Task[None]:
+def start_generation_task(run_id: str, thread_id: str) -> asyncio.Task[None] | str:
     """
     Start a background generation task.
+
+    Uses Celery if USE_CELERY=true, otherwise uses asyncio.
 
     Args:
         run_id: The run identifier
         thread_id: The thread identifier
 
     Returns:
-        The asyncio Task
+        The asyncio Task (if using asyncio) or Celery task ID (if using Celery)
     """
-    task = asyncio.create_task(run_generation(run_id, thread_id))
-    task.add_done_callback(lambda t: _task_done_callback(t, run_id))
-    return task
+    settings = get_settings()
+
+    if settings.use_celery:
+        # Use Celery for production
+        from app.worker.tasks import enqueue_generation
+
+        task_id = enqueue_generation(run_id, thread_id)
+        logger.info(
+            "generation_started_celery",
+            run_id=run_id,
+            thread_id=thread_id,
+            celery_task_id=task_id,
+        )
+        return task_id
+    else:
+        # Use asyncio for development
+        task = asyncio.create_task(run_generation(run_id, thread_id))
+        task.add_done_callback(lambda t: _task_done_callback(t, run_id))
+        logger.info(
+            "generation_started_asyncio",
+            run_id=run_id,
+            thread_id=thread_id,
+        )
+        return task
 
 
 def _task_done_callback(task: asyncio.Task[None], run_id: str) -> None:
