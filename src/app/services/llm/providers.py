@@ -4,11 +4,10 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
-from app.core.json import json_loads
-
 import httpx
 
 from app.core.config import settings
+from app.core.json import json_loads
 from app.core.logging import get_logger
 from app.services.llm.base import LLMProvider, LocalModelUnavailable
 
