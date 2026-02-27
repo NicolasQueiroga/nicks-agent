@@ -6,13 +6,17 @@ from uuid import uuid4
 
 import pytest
 
+from app.core.config import settings
+
 
 class MockThread:
     """Mock Thread model for testing."""
 
-    def __init__(self, id=None, title=None):
+    def __init__(self, id=None, title=None, user_id=None, is_main=False):
         self.id = id or str(uuid4())
         self.title = title
+        self.user_id = user_id
+        self.is_main = is_main
         self.created_at = datetime.now(UTC)
         self.updated_at = datetime.now(UTC)
 
@@ -54,7 +58,8 @@ async def test_create_thread_success(mock_db, mock_redis, monkeypatch):
     from app.schemas import CreateThreadRequest
 
     request = CreateThreadRequest(title="Test Thread")
-    result = await create_thread(request, mock_db, "test-api-key")
+    # Use admin key (settings.api_key) so user=None (admin mode)
+    result = await create_thread(request, mock_db, settings.api_key, user=None)
 
     assert result.title == "Test Thread"
     assert result.id is not None
@@ -89,7 +94,8 @@ async def test_create_thread_without_title(mock_db, mock_redis, monkeypatch):
     from app.schemas import CreateThreadRequest
 
     request = CreateThreadRequest()
-    result = await create_thread(request, mock_db, "test-api-key")
+    # Use admin key (settings.api_key) so user=None (admin mode)
+    result = await create_thread(request, mock_db, settings.api_key, user=None)
 
     assert result.title is None
     assert result.id is not None
@@ -107,7 +113,8 @@ async def test_get_thread_success(mock_db):
 
     from app.api.routes.threads import get_thread
 
-    result = await get_thread("test-thread-id", mock_db, "test-api-key")
+    # Use admin key (settings.api_key) so user=None (admin mode)
+    result = await get_thread("test-thread-id", mock_db, settings.api_key, user=None)
 
     assert result.id == "test-thread-id"
     assert result.title == "Found Thread"
@@ -126,7 +133,8 @@ async def test_get_thread_not_found(mock_db):
     from app.api.routes.threads import get_thread
 
     with pytest.raises(HTTPException) as exc_info:
-        await get_thread("non-existent-id", mock_db, "test-api-key")
+        # Use admin key (settings.api_key) so user=None (admin mode)
+        await get_thread("non-existent-id", mock_db, settings.api_key, user=None)
 
     assert exc_info.value.status_code == 404
     assert "not found" in exc_info.value.detail.lower()
