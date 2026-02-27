@@ -37,10 +37,10 @@ Here’s the updated **production-heavyweight TODO**, with the **ephemeral sandb
   * [x] `POST /v1/runs/{run_id}/cancel`
   * [x] cancel flag stored in Redis and checked in generation loop
   * [x] emit `run.cancelled`
-* [ ] Retry policy for transient failures:
+* [x] Retry policy for transient failures:
 
-  * [ ] retry count metadata
-  * [ ] backoff rules
+  * [x] retry count metadata
+  * [x] backoff rules
   * [ ] “retry run” endpoint
 
 ---

@@ -615,6 +615,39 @@
           }
         },
         {
+          "name": "Retry Run",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.collectionVariables.set('runId', jsonData.id);",
+                  "    console.log('Retry run created:', jsonData.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{userKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/runs/{{runId}}/retry",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "runs", "{{runId}}", "retry"]
+            },
+            "description": "Retry a failed run.\n\nCreates a new run that retries the failed generation with exponential backoff.\n\n**Requirements:**\n- Only failed runs can be retried\n- Respects max_retries limit (default: 3)\n\n**Response includes:**\n- `retry_count`: Current retry attempt\n- `max_retries`: Maximum retries allowed\n- `original_run_id`: Reference to the original failed run"
+          }
+        },
+        {
           "name": "Stream Run Events (SSE)",
           "request": {
             "method": "GET",

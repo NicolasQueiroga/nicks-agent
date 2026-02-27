@@ -1,16 +1,22 @@
 """Run endpoints with SSE streaming."""
 
+import asyncio
+from datetime import UTC, datetime
+from uuid import uuid4
+
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
 from app.api.deps import ApiKey, CurrentUser, DbSession
+from app.core.config import settings
 from app.core.json import json_dumps
 from app.core.logging import get_logger
 from app.core.security import is_admin_key
-from app.db.models import Run
+from app.db.models import Message, Run
 from app.schemas import RunResponse
+from app.services.chat_runner import start_generation_task
 from app.services.redis_events import stream_events
 from app.services.run_lock import request_cancellation
 
@@ -55,6 +61,41 @@ async def _verify_run_access(
     return run
 
 
+def _build_run_response(run: Run) -> RunResponse:
+    """Build a RunResponse from a Run model."""
+    return RunResponse(
+        id=run.id,
+        thread_id=run.thread_id,
+        status=run.status,
+        created_at=run.created_at,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+        error=run.error,
+        retry_count=run.retry_count,
+        max_retries=run.max_retries,
+        original_run_id=run.original_run_id,
+        metadata=run.metadata_,
+    )
+
+
+def calculate_retry_delay(retry_count: int) -> float:
+    """
+    Calculate delay for retry using exponential backoff.
+
+    Formula: min(base * (exponential_base ^ retry_count), max_delay)
+
+    Args:
+        retry_count: Current retry attempt (0-indexed)
+
+    Returns:
+        Delay in seconds
+    """
+    delay = settings.run_retry_base_delay_seconds * (
+        settings.run_retry_exponential_base**retry_count
+    )
+    return min(delay, settings.run_retry_max_delay_seconds)
+
+
 @router.get("/{run_id}", response_model=RunResponse)
 async def get_run(
     run_id: str,
@@ -81,17 +122,7 @@ async def get_run(
         HTTPException: If run not found or unauthorized
     """
     run = await _verify_run_access(db, run_id, api_key, user)
-
-    return RunResponse(
-        id=run.id,
-        thread_id=run.thread_id,
-        status=run.status,
-        created_at=run.created_at,
-        started_at=run.started_at,
-        finished_at=run.finished_at,
-        error=run.error,
-        metadata=run.metadata_,
-    )
+    return _build_run_response(run)
 
 
 @router.post("/{run_id}/cancel", response_model=RunResponse)
@@ -131,33 +162,122 @@ async def cancel_run(
             run_id=run_id,
             status=run.status,
         )
-        # Return current state without error
-        return RunResponse(
-            id=run.id,
-            thread_id=run.thread_id,
-            status=run.status,
-            created_at=run.created_at,
-            started_at=run.started_at,
-            finished_at=run.finished_at,
-            error=run.error,
-            metadata=run.metadata_,
-        )
+        return _build_run_response(run)
 
     # Request cancellation
     await request_cancellation(run_id)
 
     logger.info("run_cancel_requested", run_id=run_id, user_id=user.id if user else None)
 
-    return RunResponse(
-        id=run.id,
-        thread_id=run.thread_id,
-        status=run.status,  # Will be updated by the generation task
-        created_at=run.created_at,
-        started_at=run.started_at,
-        finished_at=run.finished_at,
-        error=run.error,
-        metadata=run.metadata_,
+    return _build_run_response(run)
+
+
+@router.post("/{run_id}/retry", response_model=RunResponse)
+async def retry_run(
+    run_id: str,
+    db: DbSession,
+    api_key: ApiKey,
+    user: CurrentUser,
+) -> RunResponse:
+    """
+    Retry a failed run.
+
+    Creates a new run that retries the failed generation.
+    The new run will reference the original run and track retry count.
+
+    Only failed runs can be retried. Retries respect max_retries limit.
+
+    Args:
+        run_id: The run identifier to retry
+        db: Database session
+        api_key: API key
+        user: The current user (or None for admin)
+
+    Returns:
+        The new retry run
+
+    Raises:
+        HTTPException: If run not found, unauthorized, or cannot be retried
+    """
+    run = await _verify_run_access(db, run_id, api_key, user)
+
+    # Can only retry failed runs
+    if run.status != "failed":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot retry run with status '{run.status}'. Only failed runs can be retried.",
+        )
+
+    # Check retry limit
+    # If this is already a retry, use the original run's ID to track the chain
+    original_id = run.original_run_id or run.id
+    current_retry_count = run.retry_count
+
+    if current_retry_count >= run.max_retries:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Max retries ({run.max_retries}) exceeded for this run.",
+        )
+
+    # Get the last user message from the thread to retry
+    result = await db.execute(
+        select(Message)
+        .where(Message.thread_id == run.thread_id)
+        .where(Message.role == "user")
+        .order_by(Message.created_at.desc())
+        .limit(1)
     )
+    last_user_message = result.scalar_one_or_none()
+
+    if last_user_message is None:
+        raise HTTPException(
+            status_code=400,
+            detail="No user message found to retry.",
+        )
+
+    # Calculate backoff delay
+    delay = calculate_retry_delay(current_retry_count)
+
+    logger.info(
+        "run_retry_scheduled",
+        original_run_id=original_id,
+        failed_run_id=run_id,
+        retry_count=current_retry_count + 1,
+        delay_seconds=delay,
+    )
+
+    # Wait for backoff delay
+    if delay > 0:
+        await asyncio.sleep(delay)
+
+    # Create new retry run
+    new_run = Run(
+        id=str(uuid4()),
+        thread_id=run.thread_id,
+        status="queued",
+        retry_count=current_retry_count + 1,
+        max_retries=run.max_retries,
+        original_run_id=original_id,
+        created_at=datetime.now(UTC),
+    )
+    db.add(new_run)
+    await db.commit()
+    await db.refresh(new_run)
+
+    # Start generation in background
+    start_generation_task(
+        run_id=new_run.id,
+        thread_id=run.thread_id,
+    )
+
+    logger.info(
+        "run_retry_started",
+        new_run_id=new_run.id,
+        original_run_id=original_id,
+        retry_count=new_run.retry_count,
+    )
+
+    return _build_run_response(new_run)
 
 
 @router.get("/{run_id}/events")

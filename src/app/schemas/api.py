@@ -138,6 +138,9 @@ class RunResponse(BaseSchema):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     error: str | None = None
+    retry_count: int = 0
+    max_retries: int = 3
+    original_run_id: str | None = None
     metadata: dict[str, Any] | None = Field(default=None, alias="metadata_")
 
 
