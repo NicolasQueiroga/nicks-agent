@@ -139,15 +139,14 @@ class LoggingMiddleware:
             nonlocal status_code
             if message["type"] == "http.response.start":
                 status_code = message.get("status", 0)
-            elif message["type"] == "http.response.body":
+            elif message["type"] == "http.response.body" and not message.get("more_body", False):
                 # Log completion only on final chunk (SSE-safe)
-                if not message.get("more_body", False):
-                    logger.info(
-                        "request_completed",
-                        method=method,
-                        path=path,
-                        status_code=status_code,
-                    )
+                logger.info(
+                    "request_completed",
+                    method=method,
+                    path=path,
+                    status_code=status_code,
+                )
             await send(message)
 
         await self.app(scope, receive, send_with_logging)
