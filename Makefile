@@ -139,6 +139,33 @@ quality: lint format-check typecheck ## Run all quality checks (no tests)
 
 check: quality test ## Run all checks including tests
 
+ci: ## Run all CI checks locally before pushing
+	@echo "${CYAN}Running CI checks locally...${RESET}"
+	@echo ""
+	@echo "${YELLOW}[1/5] Checking lock file...${RESET}"
+	uv lock --dry-run
+	@echo "${GREEN}✓ Lock file OK${RESET}"
+	@echo ""
+	@echo "${YELLOW}[2/5] Checking formatting...${RESET}"
+	uv run ruff format --check src/ tests/
+	@echo "${GREEN}✓ Formatting OK${RESET}"
+	@echo ""
+	@echo "${YELLOW}[3/5] Linting...${RESET}"
+	uv run ruff check src/ tests/
+	@echo "${GREEN}✓ Lint OK${RESET}"
+	@echo ""
+	@echo "${YELLOW}[4/5] Type checking...${RESET}"
+	uv run mypy src/ --ignore-missing-imports || true
+	@echo "${YELLOW}⚠ Type check complete (warnings only)${RESET}"
+	@echo ""
+	@echo "${YELLOW}[5/5] Running tests...${RESET}"
+	uv run pytest tests/ --ignore=tests/test_llm_providers.py -v --tb=short
+	@echo "${GREEN}✓ Tests OK${RESET}"
+	@echo ""
+	@echo "${GREEN}══════════════════════════════════════${RESET}"
+	@echo "${GREEN}  All CI checks passed! Safe to push.${RESET}"
+	@echo "${GREEN}══════════════════════════════════════${RESET}"
+
 ##@ Cleanup
 clean: ## Remove python cache files
 	find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
