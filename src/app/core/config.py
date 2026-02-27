@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     # API Security
     api_key: str = Field(default="dev-api-key-change-me")
 
+    # CORS (comma-separated origins for dashboard, e.g., "http://localhost:3000,https://admin.example.com")
+    cors_origins: list[str] = Field(default=["http://localhost:3000"])
+
     # Database
     database_url: str = Field(
         default="postgresql+asyncpg://postgres:postgres@localhost:5432/nicks_api"

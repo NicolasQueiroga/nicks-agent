@@ -9,7 +9,12 @@ import type {
   CreateThreadRequest,
 } from '@/types/api'
 
-const API_BASE = '/api'
+// In dev: Vite proxy handles /api -> localhost:8000
+// In prod: Use VITE_API_URL env var (e.g., https://api.example.com)
+const API_BASE = import.meta.env.VITE_API_URL || '/api'
+
+// Internal API key embedded at build time (for admin dashboard)
+const INTERNAL_API_KEY = import.meta.env.VITE_API_KEY || ''
 
 class ApiError extends Error {
   status: number
@@ -29,7 +34,8 @@ async function request<T>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const apiKey = localStorage.getItem('apiKey')
+  // Priority: 1) Build-time env var, 2) localStorage (dev fallback)
+  const apiKey = INTERNAL_API_KEY || localStorage.getItem('apiKey')
 
   const headers: HeadersInit = {
     'Content-Type': 'application/json',
@@ -118,6 +124,16 @@ export const api = {
   threads,
   messages,
   runs,
+}
+
+// Check if we have authentication (either embedded or localStorage)
+export function isAuthenticated(): boolean {
+  return !!(INTERNAL_API_KEY || localStorage.getItem('apiKey'))
+}
+
+// Check if using embedded key (no login needed)
+export function hasEmbeddedKey(): boolean {
+  return !!INTERNAL_API_KEY
 }
 
 export { ApiError }

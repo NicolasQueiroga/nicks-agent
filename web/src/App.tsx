@@ -7,6 +7,7 @@ import { UsersPage } from '@/pages/users'
 import { ThreadsPage } from '@/pages/threads'
 import { RunsPage } from '@/pages/runs'
 import { SettingsPage } from '@/pages/settings'
+import { isAuthenticated, hasEmbeddedKey } from '@/api/client'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -18,11 +19,18 @@ const queryClient = new QueryClient({
 })
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const apiKey = localStorage.getItem('apiKey')
-  if (!apiKey) {
+  if (!isAuthenticated()) {
     return <Navigate to="/login" replace />
   }
   return <>{children}</>
+}
+
+function LoginRoute() {
+  // If we have an embedded key, skip login entirely
+  if (hasEmbeddedKey()) {
+    return <Navigate to="/" replace />
+  }
+  return <LoginPage />
 }
 
 function App() {
@@ -30,7 +38,7 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <Routes>
-          <Route path="/login" element={<LoginPage />} />
+          <Route path="/login" element={<LoginRoute />} />
           <Route
             path="/"
             element={
