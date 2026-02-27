@@ -41,7 +41,7 @@ jobs:
         uses: astral-sh/setup-uv@v3
         with:
           version: "0.9"
-          enable-cache: true
+          enable-cache: false
 
       - name: Run pip-audit
         run: uvx pip-audit || echo "::warning::Vulnerabilities found"
