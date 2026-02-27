@@ -14,7 +14,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
+# Python libs (not web/src/lib)
+/lib/
 lib64/
 parts/
 sdist/
@@ -90,3 +91,7 @@ uv.lock
 
 # Letta
 .letta/
+
+# Web dashboard
+web/node_modules/
+web/dist/
