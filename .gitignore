@@ -87,7 +87,6 @@ docker-compose.override.yml
 
 # uv
 .uv/
-uv.lock
 
 # Letta
 .letta/

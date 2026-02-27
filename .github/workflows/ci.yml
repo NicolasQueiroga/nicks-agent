@@ -29,10 +29,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
       - name: Install uv
         uses: astral-sh/setup-uv@v3
         with:
-          version: "0.9"
           enable-cache: true
 
       - name: Check lock file
@@ -50,10 +54,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
       - name: Install uv
         uses: astral-sh/setup-uv@v3
         with:
-          version: "0.9"
           enable-cache: true
 
       - name: Install dependencies
@@ -61,7 +69,6 @@ jobs:
 
       - name: Type check (mypy)
         run: uv run mypy src/ --ignore-missing-imports
-
         continue-on-error: true
 
   test:
@@ -100,10 +107,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
       - name: Install uv
         uses: astral-sh/setup-uv@v3
         with:
-          version: "0.9"
           enable-cache: true
 
       - name: Install dependencies
@@ -134,10 +145,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
       - name: Install uv
         uses: astral-sh/setup-uv@v3
         with:
-          version: "0.9"
           enable-cache: true
 
       - name: Check for security issues (bandit)
@@ -153,10 +168,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
       - name: Install uv
         uses: astral-sh/setup-uv@v3
         with:
-          version: "0.9"
           enable-cache: true
 
       - name: Build package
