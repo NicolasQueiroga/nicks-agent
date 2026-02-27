@@ -1,0 +1,631 @@
+{
+  "info": {
+    "name": "Nick's API",
+    "description": "Local-first, production-grade chat backend with FastAPI + Postgres + pgvector + Redis.\n\n## Authentication\nAll endpoints (except /health) require an API key via `X-API-Key` header.\n\n- **Admin key**: Full access to all resources (set via NICKS_API_KEY env var)\n- **User key**: Access only to own resources (format: `napi_<64 hex chars>`)\n\n## Quick Start\n1. Create a user (admin only)\n2. Use the returned API key for subsequent requests\n3. Send messages to `/v1/messages` (uses main thread automatically)",
+    "_postman_id": "nicks-api-collection",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8000",
+      "type": "string"
+    },
+    {
+      "key": "adminKey",
+      "value": "your-admin-api-key",
+      "type": "string"
+    },
+    {
+      "key": "userKey",
+      "value": "napi_user_key_here",
+      "type": "string"
+    },
+    {
+      "key": "userId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "threadId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "runId",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            },
+            "description": "Check API health status including database and Redis connectivity."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Users (Admin)",
+      "description": "User management endpoints. Requires admin API key.",
+      "item": [
+        {
+          "name": "Create User",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.collectionVariables.set('userId', jsonData.user.id);",
+                  "    pm.collectionVariables.set('userKey', jsonData.api_key);",
+                  "    console.log('User created! API Key:', jsonData.api_key);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{adminKey}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone_number\": \"+5511999999999\",\n  \"email\": \"user@example.com\",\n  \"display_name\": \"Test User\",\n  \"timezone\": \"America/Sao_Paulo\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/users",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "users"]
+            },
+            "description": "Create a new user. Returns the user info and API key (store it securely - cannot be retrieved again).\n\nThe user automatically gets a 'main' thread created for their eternal conversation."
+          },
+          "response": []
+        },
+        {
+          "name": "List Users",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{adminKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users?limit=20&offset=0",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "users"],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "20"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "List all users (admin only)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get User",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{adminKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/{{userId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "users", "{{userId}}"]
+            },
+            "description": "Get a specific user by ID."
+          },
+          "response": []
+        },
+        {
+          "name": "Delete User",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{adminKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/{{userId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "users", "{{userId}}"]
+            },
+            "description": "Delete a user and all their data (threads, messages, runs)."
+          },
+          "response": []
+        },
+        {
+          "name": "Regenerate API Key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.collectionVariables.set('userKey', jsonData.api_key);",
+                  "    console.log('New API Key:', jsonData.api_key);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{adminKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/{{userId}}/regenerate-key",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "users", "{{userId}}", "regenerate-key"]
+            },
+            "description": "Regenerate API key for a user. Old key is immediately invalidated."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Messages (Simple API)",
+      "description": "Simplified chat API that uses the user's main thread by default.",
+      "item": [
+        {
+          "name": "Send Message",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.collectionVariables.set('runId', jsonData.run.id);",
+                  "    pm.collectionVariables.set('threadId', jsonData.message.thread_id);",
+                  "    console.log('Run ID:', jsonData.run.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{userKey}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}",
+                "type": "text",
+                "description": "Optional: prevents duplicate messages on retry"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"Hello! What can you help me with today?\",\n  \"role\": \"user\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/messages",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "messages"]
+            },
+            "description": "Send a message using the user's main thread.\n\nOptional query params:\n- `thread_id`: Use a specific thread instead of main\n- `stream=true`: Stream response via SSE in same request\n\nAlternatively, set `Accept: text/event-stream` header to stream."
+          },
+          "response": []
+        },
+        {
+          "name": "Send Message (Streaming)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{userKey}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "text/event-stream",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"Tell me a short story\",\n  \"role\": \"user\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/messages?stream=true",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "messages"],
+              "query": [
+                {
+                  "key": "stream",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "Send a message and stream the response via Server-Sent Events.\n\nNote: Postman doesn't render SSE well. Use curl or a browser for best results:\n```\ncurl -N -H \"X-API-Key: $KEY\" -H \"Content-Type: application/json\" -H \"Accept: text/event-stream\" -d '{\"content\":\"Hello\"}' http://localhost:8000/v1/messages\n```"
+          },
+          "response": []
+        },
+        {
+          "name": "Get Message History",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{userKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/messages?limit=50&offset=0",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "messages"],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "50"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                },
+                {
+                  "key": "thread_id",
+                  "value": "",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Get message history from the user's main thread (or specify thread_id)."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Threads",
+      "description": "Thread management for advanced use cases (sub-threads, group chats, etc.).",
+      "item": [
+        {
+          "name": "Create Thread",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.collectionVariables.set('threadId', jsonData.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{userKey}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Project Discussion\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/threads",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "threads"]
+            },
+            "description": "Create a new thread (for sub-conversations, projects, etc.).\n\nNote: Users already have a 'main' thread created automatically."
+          },
+          "response": []
+        },
+        {
+          "name": "List Threads",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{userKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/threads?limit=20&offset=0",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "threads"],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "20"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "List all threads for the current user."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Thread",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{userKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/threads/{{threadId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "threads", "{{threadId}}"]
+            },
+            "description": "Get a specific thread by ID."
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Thread",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{userKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/threads/{{threadId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "threads", "{{threadId}}"]
+            },
+            "description": "Delete a thread and all its messages.\n\nNote: Cannot delete the main thread."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Messages (Thread API)",
+      "description": "Full thread-based messages API (OpenAI Assistants style).",
+      "item": [
+        {
+          "name": "Create Message in Thread",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.collectionVariables.set('runId', jsonData.run.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{userKey}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"What's the status of this project?\",\n  \"role\": \"user\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/threads/{{threadId}}/messages",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "threads", "{{threadId}}", "messages"]
+            },
+            "description": "Create a message in a specific thread and trigger assistant generation."
+          },
+          "response": []
+        },
+        {
+          "name": "List Messages in Thread",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{userKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/threads/{{threadId}}/messages?limit=50&offset=0",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "threads", "{{threadId}}", "messages"],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "50"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "List all messages in a thread, oldest first."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Runs",
+      "description": "Run management for monitoring and controlling assistant generation.",
+      "item": [
+        {
+          "name": "Get Run",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{userKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/runs/{{runId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "runs", "{{runId}}"]
+            },
+            "description": "Get the status of a run.\n\nStatuses: queued, running, completed, failed, cancelled"
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel Run",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{userKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/runs/{{runId}}/cancel",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "runs", "{{runId}}", "cancel"]
+            },
+            "description": "Request cancellation of a running run.\n\nThe run will be cancelled at the next opportunity (between tokens)."
+          },
+          "response": []
+        },
+        {
+          "name": "Stream Run Events (SSE)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{userKey}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept",
+                "value": "text/event-stream",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/runs/{{runId}}/events",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "runs", "{{runId}}", "events"],
+              "query": [
+                {
+                  "key": "last_id",
+                  "value": "0-0",
+                  "disabled": true,
+                  "description": "Resume from specific event ID"
+                }
+              ]
+            },
+            "description": "Stream events for a run via Server-Sent Events.\n\nEvent types:\n- run.created\n- run.cache_hit\n- message.created\n- assistant.token\n- assistant.completed\n- run.completed\n- run.failed\n- run.cancelled\n\nNote: Use curl for best SSE experience:\n```\ncurl -N -H \"X-API-Key: $KEY\" http://localhost:8000/v1/runs/$RUN_ID/events\n```"
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
