@@ -1,10 +1,13 @@
 """Redis Streams for SSE event coordination."""
 
-import json
+import asyncio
+import time
 from collections.abc import AsyncIterator
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
+from app.core.config import get_settings
+from app.core.json import json_dumps, json_loads
 from app.core.logging import get_logger
 from app.services.redis_client import get_redis
 
@@ -35,17 +38,27 @@ async def emit_event(
         The Redis Stream entry ID
     """
     redis = await get_redis()
+    settings = get_settings()
     stream_key = _run_stream_key(run_id)
 
     event = {
         "type": event_type,
-        "data": json.dumps(data) if data else "{}",
-        "timestamp": datetime.utcnow().isoformat(),
+        "data": json_dumps(data) if data else "{}",
+        "timestamp": datetime.now(UTC).isoformat(),
     }
     if seq is not None:
         event["seq"] = str(seq)
 
-    entry_id = await redis.xadd(stream_key, event)
+    entry_id = await redis.xadd(
+        stream_key, event, maxlen=settings.redis_stream_maxlen, approximate=True
+    )
+
+    # Two-tier TTL: safety TTL on first event, shorter TTL on terminal events
+    if event_type == "run.created":
+        await redis.expire(stream_key, settings.redis_stream_safety_ttl_seconds)
+    elif event_type in ("run.completed", "run.failed", "error"):
+        await redis.expire(stream_key, settings.redis_stream_ttl_seconds)
+
     logger.debug("event_emitted", run_id=run_id, type=event_type, entry_id=entry_id)
     return entry_id
 
@@ -111,14 +124,12 @@ async def stream_events(
     stream_key = _run_stream_key(run_id)
     current_id = last_id
 
-    import asyncio
-
-    start_time = asyncio.get_event_loop().time()
+    start_time = time.monotonic()
     terminal_events = {"run.completed", "run.failed", "error"}
 
     while True:
         # Check overall timeout
-        elapsed = asyncio.get_event_loop().time() - start_time
+        elapsed = time.monotonic() - start_time
         if elapsed > timeout_seconds:
             logger.warning("event_stream_timeout", run_id=run_id, elapsed=elapsed)
             break
@@ -140,8 +151,8 @@ async def stream_events(
             event_type = raw_data.get("type", "unknown")
             data_str = raw_data.get("data", "{}")
             try:
-                data = json.loads(data_str)
-            except json.JSONDecodeError:
+                data = json_loads(data_str)
+            except Exception:
                 data = {"raw": data_str}
 
             event = {
@@ -173,7 +184,7 @@ async def cleanup_stream(run_id: str, max_age_seconds: int = 3600) -> None:
     stream_key = _run_stream_key(run_id)
 
     # Calculate the minimum timestamp
-    min_timestamp = int((datetime.utcnow().timestamp() - max_age_seconds) * 1000)
+    min_timestamp = int((datetime.now(UTC).timestamp() - max_age_seconds) * 1000)
     min_id = f"{min_timestamp}-0"
 
     # XTRIM with MINID
