@@ -1,6 +1,6 @@
 """Tests for message endpoints."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -22,7 +22,7 @@ class MockMessage:
         self.thread_id = thread_id
         self.role = role
         self.content = content
-        self.created_at = datetime.utcnow()
+        self.created_at = datetime.now(UTC)
         self.metadata_ = None
 
 
@@ -33,7 +33,7 @@ class MockRun:
         self.id = str(uuid4())
         self.thread_id = thread_id
         self.status = "queued"
-        self.created_at = datetime.utcnow()
+        self.created_at = datetime.now(UTC)
         self.started_at = None
         self.finished_at = None
         self.error = None
@@ -53,20 +53,25 @@ async def test_create_message_success(mock_db, mock_redis, monkeypatch):
     mock_result.scalar_one_or_none.return_value = mock_thread
     mock_db.execute = AsyncMock(return_value=mock_result)
 
+    def mock_add(obj):
+        # Simulate DB setting server defaults on add
+        if hasattr(obj, "role"):  # It's a message
+            obj.id = mock_message.id
+            obj.created_at = mock_message.created_at
+        elif hasattr(obj, "status"):  # It's a run
+            obj.id = mock_run.id
+            obj.created_at = mock_run.created_at
+
     async def mock_flush():
         pass
 
     async def mock_refresh(obj):
-        if hasattr(obj, "role"):  # It's a message
-            obj.id = mock_message.id
-            obj.created_at = mock_message.created_at
-        else:  # It's a run
-            obj.id = mock_run.id
-            obj.created_at = mock_run.created_at
+        pass
 
     async def mock_commit():
         pass
 
+    mock_db.add = mock_add
     mock_db.flush = mock_flush
     mock_db.refresh = mock_refresh
     mock_db.commit = mock_commit
