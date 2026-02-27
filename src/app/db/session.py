@@ -34,8 +34,8 @@ def get_engine() -> AsyncEngine:
             settings.database_url,
             echo=settings.is_development and settings.log_level == "DEBUG",
             pool_pre_ping=True,
-            pool_size=5,
-            max_overflow=10,
+            pool_size=settings.db_pool_size,
+            max_overflow=settings.db_max_overflow,
         )
         logger.info("database_engine_created", url=settings.database_url.split("@")[-1])
     return _engine
@@ -64,19 +64,16 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
     """
     FastAPI dependency that yields a database session.
 
+    The caller is responsible for committing. The session will be
+    rolled back on unhandled exceptions and always closed on exit.
+
     Yields:
         An async database session
-
-    Example:
-        @app.get("/items")
-        async def get_items(db: AsyncSession = Depends(get_db)):
-            ...
     """
     factory = get_session_factory()
     async with factory() as session:
         try:
             yield session
-            await session.commit()
         except Exception:
             await session.rollback()
             raise
@@ -87,17 +84,17 @@ async def get_db_context() -> AsyncGenerator[AsyncSession, None]:
     """
     Context manager for getting a database session outside of FastAPI.
 
-    Useful for background tasks and scripts.
+    The caller is responsible for committing.
 
     Example:
         async with get_db_context() as db:
             result = await db.execute(select(Thread))
+            await db.commit()
     """
     factory = get_session_factory()
     async with factory() as session:
         try:
             yield session
-            await session.commit()
         except Exception:
             await session.rollback()
             raise

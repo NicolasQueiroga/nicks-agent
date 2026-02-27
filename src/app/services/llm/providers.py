@@ -1,9 +1,10 @@
 """LLM provider implementations."""
 
 import asyncio
-import json
 from collections.abc import AsyncIterator
 from typing import Any
+
+from app.core.json import json_loads
 
 import httpx
 
@@ -49,6 +50,7 @@ class LocalOpenAICompatibleProvider(LLMProvider):
             self._client = httpx.AsyncClient(
                 base_url=self._base_url,
                 timeout=httpx.Timeout(self._timeout, connect=10.0),
+                limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
             )
         return self._client
 
@@ -104,12 +106,12 @@ class LocalOpenAICompatibleProvider(LLMProvider):
                         if data == "[DONE]":
                             break
                         try:
-                            chunk = json.loads(data)
+                            chunk = json_loads(data)
                             delta = chunk.get("choices", [{}])[0].get("delta", {})
                             content = delta.get("content")
                             if content:
                                 yield content
-                        except json.JSONDecodeError:
+                        except Exception:
                             continue
 
         except httpx.ConnectError as e:
@@ -152,6 +154,7 @@ class OpenAIProvider(LLMProvider):
             self._client = httpx.AsyncClient(
                 base_url="https://api.openai.com/v1",
                 timeout=httpx.Timeout(60.0, connect=10.0),
+                limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
                 headers={
                     "Authorization": f"Bearer {self._api_key}",
                     "Content-Type": "application/json",
@@ -194,12 +197,12 @@ class OpenAIProvider(LLMProvider):
                     if data == "[DONE]":
                         break
                     try:
-                        chunk = json.loads(data)
+                        chunk = json_loads(data)
                         delta = chunk.get("choices", [{}])[0].get("delta", {})
                         content = delta.get("content")
                         if content:
                             yield content
-                    except json.JSONDecodeError:
+                    except Exception:
                         continue
 
 

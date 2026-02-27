@@ -51,6 +51,21 @@ class Settings(BaseSettings):
     # Short-term memory
     short_term_memory_size: int = Field(default=50)  # last N messages per thread
 
+    # Redis streams
+    redis_stream_maxlen: int = Field(default=5000)  # approximate max entries per stream
+    redis_stream_ttl_seconds: int = Field(default=3600)  # 1 hour after completion
+    redis_stream_safety_ttl_seconds: int = Field(default=86400)  # 24h for abandoned streams
+
+    # Run cleanup
+    stale_queued_timeout_seconds: int = Field(default=120)  # 2 min for queued runs
+    stale_running_timeout_seconds: int = Field(default=900)  # 15 min for running runs
+    stale_run_check_interval_seconds: int = Field(default=60)  # check every minute
+
+    # Connection pools
+    db_pool_size: int = Field(default=5)
+    db_max_overflow: int = Field(default=10)
+    redis_max_connections: int = Field(default=20)
+
     @computed_field  # type: ignore[prop-decorator]
     @property
     def is_development(self) -> bool:
