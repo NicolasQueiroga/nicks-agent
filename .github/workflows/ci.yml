@@ -3,7 +3,6 @@ name: API CI
 on:
   push:
     branches: [main, release-please--branches--main]
-    # Run on all main pushes to ensure releases are tested
   pull_request:
     branches: [main]
     paths:
@@ -13,6 +12,7 @@ on:
       - 'pyproject.toml'
       - 'uv.lock'
       - '.github/workflows/ci.yml'
+  workflow_call:
 
 concurrency:
   group: api-${{ github.workflow }}-${{ github.ref }}
@@ -33,16 +33,16 @@ jobs:
         uses: astral-sh/setup-uv@v3
         with:
           version: "0.9"
-          enable-cache: false
+          enable-cache: true
 
       - name: Check lock file
         run: uv lock --dry-run
 
-      - name: Check formatting (ruff format)
-        run: uvx ruff format --check src/ tests/
-
       - name: Lint (ruff check)
         run: uvx ruff check src/ tests/
+
+      - name: Check formatting (ruff format)
+        run: uvx ruff format --check src/ tests/
 
   typecheck:
     name: Type Check
@@ -54,13 +54,14 @@ jobs:
         uses: astral-sh/setup-uv@v3
         with:
           version: "0.9"
-          enable-cache: false
+          enable-cache: true
 
       - name: Install dependencies
         run: uv sync --all-extras
 
       - name: Type check (mypy)
-        run: uv run mypy src/ --ignore-missing-imports || echo "::warning::Mypy found type errors (non-blocking)"
+        run: uv run mypy src/ --ignore-missing-imports
+
         continue-on-error: true
 
   test:
@@ -77,8 +78,8 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
+          --health-interval 5s
+          --health-timeout 3s
           --health-retries 5
 
       redis:
@@ -87,9 +88,14 @@ jobs:
           - 6379:6379
         options: >-
           --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
+          --health-interval 5s
+          --health-timeout 3s
           --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/nicks_api_test
+      REDIS_URL: redis://localhost:6379/0
+      API_KEY: test-api-key
 
     steps:
       - uses: actions/checkout@v4
@@ -98,16 +104,12 @@ jobs:
         uses: astral-sh/setup-uv@v3
         with:
           version: "0.9"
-          enable-cache: false
+          enable-cache: true
 
       - name: Install dependencies
         run: uv sync --all-extras
 
-      - name: Run tests
-        env:
-          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/nicks_api_test
-          REDIS_URL: redis://localhost:6379/0
-          API_KEY: test-api-key
+      - name: Run tests with coverage
         run: |
           uv run pytest tests/ \
             --ignore=tests/test_llm_providers.py \
@@ -136,7 +138,7 @@ jobs:
         uses: astral-sh/setup-uv@v3
         with:
           version: "0.9"
-          enable-cache: false
+          enable-cache: true
 
       - name: Check for security issues (bandit)
         run: uvx bandit -r src/ -c pyproject.toml || true
@@ -144,10 +146,26 @@ jobs:
       - name: Check import sorting
         run: uvx ruff check src/ tests/ --select I --diff
 
-  all-checks:
-    name: All Checks Passed
+  build:
+    name: Build
     runs-on: ubuntu-latest
     needs: [lint, typecheck, test, code-quality]
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          version: "0.9"
+          enable-cache: true
+
+      - name: Build package
+        run: uv build
+
+  all-checks:
+    name: All Checks Passed
+    runs-on: ubuntu-latest
+    needs: [build]
+    steps:
       - name: All checks passed
-        run: echo "All CI checks passed!"
+        run: echo "All API CI checks passed!"
