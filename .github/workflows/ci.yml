@@ -27,13 +27,12 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v4
+        uses: astral-sh/setup-uv@v3
         with:
           enable-cache: true
-          cache-dependency-glob: "uv.lock"
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync
 
       - name: Check formatting (ruff format)
         run: uv run ruff format --check src/ tests/
@@ -53,13 +52,12 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v4
+        uses: astral-sh/setup-uv@v3
         with:
           enable-cache: true
-          cache-dependency-glob: "uv.lock"
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync
 
       - name: Type check (mypy)
         run: uv run mypy src/ --ignore-missing-imports || echo "::warning::Mypy found type errors (non-blocking for now)"
@@ -102,13 +100,12 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v4
+        uses: astral-sh/setup-uv@v3
         with:
           enable-cache: true
-          cache-dependency-glob: "uv.lock"
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync
 
       - name: Run tests
         env:
@@ -145,13 +142,12 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v4
+        uses: astral-sh/setup-uv@v3
         with:
           enable-cache: true
-          cache-dependency-glob: "uv.lock"
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync
 
       - name: Check for security issues (bandit)
         run: uv run bandit -r src/ -c pyproject.toml || true
