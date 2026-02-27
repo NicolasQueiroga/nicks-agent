@@ -1,5 +1,3 @@
-version: "3.8"
-
 services:
   # PostgreSQL with pgvector extension
   postgres:
@@ -36,7 +34,7 @@ services:
       retries: 5
     restart: unless-stopped
 
-  # API service (optional - can also run on host)
+  # API service (optional - use `make docker-up-all` or `docker compose --profile api up`)
   api:
     build:
       context: .
@@ -45,7 +43,7 @@ services:
     environment:
       - ENV=development
       - LOG_LEVEL=INFO
-      - API_KEY=${API_KEY:-dev-api-key-change-me}
+      - NICKS_API_KEY=${NICKS_API_KEY:-dev-api-key-change-me}
       - DATABASE_URL=postgresql+asyncpg://postgres:postgres@postgres:5432/nicks_api
       - REDIS_URL=redis://redis:6379/0
       # LLM Configuration - uncomment as needed
@@ -62,12 +60,11 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    # For accessing host services (like Ollama)
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
     profiles:
-      - with-api  # Only start with: docker compose --profile with-api up
+      - api
 
 volumes:
   postgres_data:
