@@ -7,6 +7,7 @@ from app.schemas.api import (
     CreateUserRequest,
     ErrorResponse,
     HealthResponse,
+    LLMHealthResponse,
     MessageResponse,
     RegenerateKeyResponse,
     RunResponse,
@@ -27,5 +28,6 @@ __all__ = [
     "RunResponse",
     "CreateMessageResponse",
     "HealthResponse",
+    "LLMHealthResponse",
     "ErrorResponse",
 ]

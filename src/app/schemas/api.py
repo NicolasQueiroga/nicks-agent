@@ -17,6 +17,14 @@ class BaseSchema(BaseModel):
 
 
 # Health
+class LLMHealthResponse(BaseSchema):
+    """LLM provider health status."""
+
+    provider: str = Field(description="Currently active provider (what's actually working)")
+    configured: str = Field(description="What's configured in settings")
+    status: str = Field(description="ok, fallback, or error")
+
+
 class HealthResponse(BaseSchema):
     """Health check response."""
 
@@ -25,7 +33,7 @@ class HealthResponse(BaseSchema):
     environment: str
     database: str = "connected"
     redis: str = "connected"
-    llm_provider: str
+    llm: LLMHealthResponse
 
 
 # Error
