@@ -11,6 +11,9 @@ A local-first, production-grade chat backend built with FastAPI, PostgreSQL (wit
 - **Local-first LLM**: Supports Ollama, LM Studio, vLLM with OpenAI fallback
 - **Idempotency**: Prevent duplicate messages with `Idempotency-Key` header
 - **Cancel-previous**: New messages automatically cancel in-progress generations
+- **Retry Policy**: Automatic retries with exponential backoff for failed runs
+- **Celery Workers**: Background task processing for scalable generation
+- **Admin Dashboard**: React-based UI for managing users, threads, and runs
 - **Redis-powered**:
   - Event streaming (Redis Streams) for SSE
   - Response caching with prompt hashing
@@ -23,12 +26,14 @@ A local-first, production-grade chat backend built with FastAPI, PostgreSQL (wit
   - Async end-to-end (FastAPI, SQLAlchemy, Redis)
   - Alembic migrations
   - Docker Compose setup
+  - GitHub Actions CI/CD
 
 ## Quick Start
 
 ### Prerequisites
 
 - Python 3.12+
+- Node.js 18+ (for admin dashboard)
 - Docker and Docker Compose
 - [uv](https://github.com/astral-sh/uv) (recommended)
 
@@ -90,6 +95,169 @@ curl -N http://localhost:8000/v1/runs/{run_id}/events \
   -H "X-API-Key: napi_your_user_key"
 ```
 
+## Admin Dashboard
+
+The admin dashboard is a React + Vite application for managing users, threads, and runs.
+
+### Development
+
+```bash
+# Terminal 1: Start API
+make run
+
+# Terminal 2: Install and start dashboard
+make web-install  # First time only
+make web          # http://localhost:3000
+```
+
+In development, the Vite dev server proxies `/api` requests to `localhost:8000`.
+
+### Features
+
+- **Dashboard**: System health, stats overview
+- **Users**: Create, list, manage users and API keys
+- **Threads**: Browse conversations, view messages
+- **Runs**: Lookup, cancel, retry runs
+- **Settings**: System info, LLM configuration
+
+### Production Deployment
+
+The dashboard is deployed separately from the API (e.g., Vercel, Cloudflare Pages).
+
+```bash
+# Build for production
+cd web
+npm run build  # Output in web/dist/
+```
+
+**Environment variables** (set in deployment platform):
+
+| Variable | Description | Example |
+|----------|-------------|---------|
+| `VITE_API_URL` | API base URL | `https://api.example.com` |
+| `VITE_API_KEY` | Admin API key (auto-auth) | `your-admin-key` |
+
+When `VITE_API_KEY` is set, the dashboard auto-authenticates (no login page).
+
+## Celery Workers
+
+For production workloads, use Celery workers for background generation instead of in-process asyncio.
+
+### Development (asyncio - default)
+
+```bash
+# Single process, no workers needed
+make run
+```
+
+### Production (Celery)
+
+```bash
+# Terminal 1: API (thin, just enqueues tasks)
+USE_CELERY=true make run
+
+# Terminal 2: Worker (does the actual generation)
+make worker
+
+# Optional: Monitoring UI
+make flower  # http://localhost:5555
+```
+
+### Configuration
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `USE_CELERY` | Enable Celery workers | `false` |
+| `CELERY_TASK_TIME_LIMIT` | Hard timeout (seconds) | `600` |
+| `CELERY_TASK_SOFT_TIME_LIMIT` | Soft timeout (seconds) | `540` |
+| `CELERY_WORKER_CONCURRENCY` | Workers per process | `4` |
+
+### Docker Compose
+
+```bash
+# Start API + Worker
+docker compose --profile api --profile worker up
+```
+
+## Deployment
+
+### Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                              Production Setup                                │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+     ┌──────────────┐         ┌──────────────┐         ┌──────────────┐
+     │   Dashboard  │         │     API      │         │   Workers    │
+     │   (Static)   │         │  (FastAPI)   │         │  (Celery)    │
+     │              │         │              │         │              │
+     │ Vercel /     │  ──────▶│ Your Server  │◀──────▶ │ Your Server  │
+     │ Cloudflare   │   HTTP  │ / Container  │  Redis  │ / Container  │
+     └──────────────┘         └──────────────┘         └──────────────┘
+                                     │
+                    ┌────────────────┼────────────────┐
+                    │                │                │
+                    ▼                ▼                ▼
+             ┌───────────┐    ┌───────────┐    ┌───────────┐
+             │ PostgreSQL│    │   Redis   │    │    LLM    │
+             │           │    │           │    │  Provider │
+             └───────────┘    └───────────┘    └───────────┘
+```
+
+### Component Deployment
+
+#### 1. API Server
+
+Deploy as a container or on a VM:
+
+```bash
+# Environment variables
+DATABASE_URL=postgresql+asyncpg://user:pass@db:5432/nicks_api
+REDIS_URL=redis://redis:6379/0
+API_KEY=your-secure-admin-key
+CORS_ORIGINS=["https://admin.yourdomain.com"]
+USE_CELERY=true  # If using workers
+
+# For LLM
+LOCAL_LLM_BASE_URL=http://ollama:11434/v1
+# or
+OPENAI_API_KEY=sk-...
+```
+
+#### 2. Celery Workers
+
+Same image, different entrypoint:
+
+```bash
+celery -A app.worker.celery_app worker --loglevel=info -Q default,generation
+```
+
+Scale horizontally as needed.
+
+#### 3. Admin Dashboard
+
+Deploy to static hosting (Vercel, Cloudflare Pages, Netlify):
+
+```bash
+# Build command
+cd web && npm run build
+
+# Output directory
+web/dist
+
+# Environment variables
+VITE_API_URL=https://api.yourdomain.com
+VITE_API_KEY=your-admin-api-key
+```
+
+### Docker Compose (Full Stack)
+
+```bash
+# Production with all services
+docker compose --profile api --profile worker up -d
+```
+
 ## API Reference
 
 ### Authentication
@@ -117,6 +285,7 @@ All endpoints (except `/health`) require an API key via `X-API-Key` header.
 | `GET` | `/v1/users` | Admin | List all users |
 | `GET` | `/v1/users/{id}` | Admin | Get user by ID |
 | `DELETE` | `/v1/users/{id}` | Admin | Delete user and all data |
+| `POST` | `/v1/users/{id}/regenerate-key` | Admin | Regenerate user's API key |
 
 #### Users (Self)
 
@@ -163,6 +332,7 @@ Headers:
 |--------|------|------|-------------|
 | `GET` | `/v1/runs/{id}` | User | Get run status |
 | `POST` | `/v1/runs/{id}/cancel` | User | Cancel run |
+| `POST` | `/v1/runs/{id}/retry` | User | Retry failed run |
 | `GET` | `/v1/runs/{id}/events` | User | Stream events (SSE) |
 
 ### SSE Events
@@ -192,6 +362,18 @@ make dev            # Start services and run server
 make run            # Run server only
 make test           # Run tests
 make lint           # Run linter
+make ci             # Run all CI checks locally
+
+# Celery
+make worker         # Run Celery worker
+make worker-dev     # Worker with auto-reload
+make beat           # Run Celery beat (scheduled tasks)
+make flower         # Monitoring UI (port 5555)
+
+# Web Dashboard
+make web-install    # Install web dependencies
+make web            # Run dashboard dev server (port 3000)
+make web-build      # Build for production
 
 # Services
 make up             # Start postgres + redis
@@ -211,15 +393,26 @@ make nuke           # Delete all docker volumes (data loss!)
 
 ## Configuration
 
+### API Server
+
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `API_KEY` | Admin API key | `dev-api-key-change-me` |
 | `DATABASE_URL` | PostgreSQL URL | `postgresql+asyncpg://...` |
 | `REDIS_URL` | Redis URL | `redis://localhost:6379/0` |
+| `CORS_ORIGINS` | Allowed origins (JSON array) | `["http://localhost:3000"]` |
 | `LOCAL_LLM_BASE_URL` | Local LLM endpoint | - |
 | `LOCAL_LLM_MODEL` | Local model name | `llama3.2` |
 | `OPENAI_API_KEY` | OpenAI fallback key | - |
 | `OPENAI_MODEL` | OpenAI model | `gpt-4o-mini` |
+| `USE_CELERY` | Use Celery for generation | `false` |
+
+### Admin Dashboard
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `VITE_API_URL` | API base URL | `/api` (proxy) |
+| `VITE_API_KEY` | Admin key (auto-auth) | - |
 
 ## LLM Provider Selection
 
@@ -235,30 +428,6 @@ ollama pull llama3.2
 
 export LOCAL_LLM_BASE_URL=http://localhost:11434/v1
 export LOCAL_LLM_MODEL=llama3.2
-```
-
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                        FastAPI                               │
-│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌─────────────┐  │
-│  │ /v1/users│  │/v1/threads│ │/v1/messages│ │  /v1/runs   │  │
-│  └──────────┘  └──────────┘  └──────────┘  └─────────────┘  │
-└──────────────────────────┬──────────────────────────────────┘
-                           │
-        ┌──────────────────┼──────────────────┐
-        │                  │                  │
-        ▼                  ▼                  ▼
-┌───────────────┐  ┌───────────────┐  ┌───────────────┐
-│   PostgreSQL  │  │     Redis     │  │  LLM Provider │
-│   + pgvector  │  │               │  │               │
-│               │  │ - Streams     │  │ - Local       │
-│ - users       │  │ - Cache       │  │ - OpenAI      │
-│ - threads     │  │ - Rate limit  │  │ - Stub        │
-│ - messages    │  │ - Memory      │  │               │
-│ - runs        │  │ - Locks       │  └───────────────┘
-└───────────────┘  └───────────────┘
 ```
 
 ## Postman Collection
