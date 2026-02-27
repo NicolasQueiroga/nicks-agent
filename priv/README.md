@@ -1,6 +1,6 @@
 # Private Resources
 
-This folder contains development and operational resources that are not part of the application code.
+Development and operational resources for Nick's API.
 
 ## Structure
 
@@ -18,27 +18,36 @@ priv/
 ### Import
 
 1. Open Postman
-2. Click **Import** button
-3. Drag both files from `priv/postman/`:
-   - `nicks-api.postman_collection.json` - All API requests
-   - `nicks-api.postman_environment.json` - Environment variables
+2. Click **Import**
+3. Drag both files from `priv/postman/`
 
 ### Setup
 
-1. Select the **Nick's API - Local** environment (top-right dropdown)
-2. Click the eye icon and set your `adminKey` (from `NICKS_API_KEY` env var)
-3. Run **Create User** to get a `userKey` (auto-saved to environment)
+1. Select **Nick's API - Local** environment (top-right dropdown)
+2. Set `adminKey` to your admin API key (from `API_KEY` in `.env`)
+3. Run **Create User** to get a `userKey`
 
-### Quick Start Flow
+### Request Folders
 
-1. **Health Check** - Verify server is running
-2. **Create User** - Get your user API key
-3. **Send Message** - Chat with the assistant
-4. **Get Message History** - View conversation
+| Folder | Description |
+|--------|-------------|
+| **Health** | Health check (no auth) |
+| **Users (Admin)** | Create, list, get, delete users |
+| **Users (Self)** | Get profile, regenerate own key |
+| **Messages (Simple API)** | Send/get messages using main thread |
+| **Threads** | Manage sub-threads |
+| **Messages (Thread API)** | Send/get messages in specific threads |
+| **Runs** | Get status, cancel, stream events |
+
+### Features
+
+- Auto-saves IDs to variables (userId, threadId, runId)
+- Idempotency-Key header with auto-generated GUID
+- Streaming examples with curl commands
 
 ### Streaming Note
 
-Postman doesn't render SSE well. For streaming, use curl:
+Postman doesn't render SSE well. Use curl:
 
 ```bash
 # Send message and stream response
@@ -55,11 +64,42 @@ curl -N \
   http://localhost:8000/v1/runs/{run_id}/events
 ```
 
-## Adding to .gitignore
+## API Quick Reference
 
-The `priv/` folder is included in git, but you may want to add sensitive files:
+### Simple API (Recommended)
 
-```gitignore
-# If you save actual keys in environment file
-priv/postman/*environment*.json
+```bash
+# Send message (uses main thread automatically)
+POST /v1/messages
+X-API-Key: napi_xxx
+{"content": "Hello!"}
+
+# Get history
+GET /v1/messages
+```
+
+### Admin Operations
+
+```bash
+# Create user
+POST /v1/users
+X-API-Key: admin_key
+{"phone_number": "+5511999999999", "display_name": "Test"}
+
+# List users
+GET /v1/users
+```
+
+### Run Management
+
+```bash
+# Get run status
+GET /v1/runs/{run_id}
+
+# Cancel run
+POST /v1/runs/{run_id}/cancel
+
+# Stream events
+GET /v1/runs/{run_id}/events
+Accept: text/event-stream
 ```
