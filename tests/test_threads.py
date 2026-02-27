@@ -1,6 +1,6 @@
 """Tests for thread endpoints."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -13,8 +13,8 @@ class MockThread:
     def __init__(self, id=None, title=None):
         self.id = id or str(uuid4())
         self.title = title
-        self.created_at = datetime.utcnow()
-        self.updated_at = datetime.utcnow()
+        self.created_at = datetime.now(UTC)
+        self.updated_at = datetime.now(UTC)
 
 
 @pytest.mark.asyncio
