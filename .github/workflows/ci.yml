@@ -21,24 +21,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
       - name: Install uv
         uses: astral-sh/setup-uv@v3
         with:
+          version: "0.9"
           enable-cache: true
 
-      - name: Install dependencies
-        run: uv sync
+      - name: Check lock file
+        run: uv lock --dry-run
 
       - name: Check formatting (ruff format)
-        run: uv run ruff format --check src/ tests/
+        run: uvx ruff format --check src/ tests/
 
       - name: Lint (ruff check)
-        run: uv run ruff check src/ tests/
+        run: uvx ruff check src/ tests/
 
   typecheck:
     name: Type Check
@@ -46,21 +42,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
       - name: Install uv
         uses: astral-sh/setup-uv@v3
         with:
+          version: "0.9"
           enable-cache: true
 
-      - name: Install dependencies
-        run: uv sync
-
       - name: Type check (mypy)
-        run: uv run mypy src/ --ignore-missing-imports || echo "::warning::Mypy found type errors (non-blocking for now)"
+        run: uv run mypy src/ --ignore-missing-imports || echo "::warning::Mypy found type errors (non-blocking)"
         continue-on-error: true
 
   test:
@@ -94,18 +83,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
       - name: Install uv
         uses: astral-sh/setup-uv@v3
         with:
+          version: "0.9"
           enable-cache: true
-
-      - name: Install dependencies
-        run: uv sync
 
       - name: Run tests
         env:
@@ -136,27 +118,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
       - name: Install uv
         uses: astral-sh/setup-uv@v3
         with:
+          version: "0.9"
           enable-cache: true
 
-      - name: Install dependencies
-        run: uv sync
-
       - name: Check for security issues (bandit)
-        run: uv run bandit -r src/ -c pyproject.toml || true
-
-      - name: Check for dead code (vulture)
-        run: uv run vulture src/ --min-confidence 80 || true
+        run: uvx bandit -r src/ -c pyproject.toml || true
 
       - name: Check import sorting
-        run: uv run ruff check src/ tests/ --select I --diff
+        run: uvx ruff check src/ tests/ --select I --diff
 
   all-checks:
     name: All Checks Passed

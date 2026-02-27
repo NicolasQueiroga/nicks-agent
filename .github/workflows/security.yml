@@ -37,27 +37,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
       - name: Install uv
         uses: astral-sh/setup-uv@v3
-
-      - name: Install dependencies
-        run: uv sync
+        with:
+          version: "0.9"
+          enable-cache: true
 
       - name: Run pip-audit
-        run: |
-          uv pip install pip-audit
-          uv run pip-audit || echo "::warning::Vulnerabilities found"
+        run: uvx pip-audit || echo "::warning::Vulnerabilities found"
         continue-on-error: true
 
       - name: Run bandit security scan
         run: |
-          uv pip install bandit
-          uv run bandit -r src/ -c pyproject.toml -f json -o bandit-report.json || true
+          uvx bandit -r src/ -c pyproject.toml -f json -o bandit-report.json || true
 
       - name: Upload bandit report
         uses: actions/upload-artifact@v4
