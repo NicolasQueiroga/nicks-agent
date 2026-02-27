@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -21,11 +21,85 @@ class Base(DeclarativeBase):
     }
 
 
+class User(Base):
+    """
+    User account.
+
+    Users can authenticate via phone number (WhatsApp/Telegram) or email,
+    and have a unique API key for programmatic access.
+    """
+
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        primary_key=True,
+        default=lambda: str(uuid4()),
+    )
+    # Identity - at least one should be set
+    phone_number: Mapped[str | None] = mapped_column(
+        String(20), nullable=True
+    )  # E.164 format: +5511999999999
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    # Profile
+    display_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    timezone: Mapped[str] = mapped_column(String(50), server_default="UTC", nullable=False)
+    preferences: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}", nullable=False)
+
+    # Security
+    api_key_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)  # Argon2 hash
+
+    # Status
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default="true", nullable=False)
+
+    # Timestamps
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Relationships
+    threads: Mapped[list["Thread"]] = relationship(
+        "Thread",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        order_by="Thread.created_at",
+    )
+
+    __table_args__ = (
+        Index(
+            "ix_users_phone_number",
+            "phone_number",
+            unique=True,
+            postgresql_where=text("phone_number IS NOT NULL"),
+        ),
+        Index(
+            "ix_users_email",
+            "email",
+            unique=True,
+            postgresql_where=text("email IS NOT NULL"),
+        ),
+        Index("ix_users_created_at", "created_at"),
+        Index("ix_users_is_active", "is_active"),
+    )
+
+
 class Thread(Base):
     """
     Conversation thread.
 
     A thread represents a single conversation session containing multiple messages.
+    Each user has one "main" thread (eternal conversation) and can have additional
+    project-specific threads.
     """
 
     __tablename__ = "threads"
@@ -35,7 +109,13 @@ class Thread(Base):
         primary_key=True,
         default=lambda: str(uuid4()),
     )
+    user_id: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True,  # Nullable for migration, should be NOT NULL in production
+    )
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    is_main: Mapped[bool] = mapped_column(Boolean, server_default="false", nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -49,6 +129,7 @@ class Thread(Base):
     )
 
     # Relationships
+    user: Mapped["User | None"] = relationship("User", back_populates="threads")
     messages: Mapped[list["Message"]] = relationship(
         "Message",
         back_populates="thread",
@@ -61,7 +142,16 @@ class Thread(Base):
         cascade="all, delete-orphan",
     )
 
-    __table_args__ = (Index("ix_threads_created_at", "created_at"),)
+    __table_args__ = (
+        Index("ix_threads_created_at", "created_at"),
+        Index("ix_threads_user_id", "user_id"),
+        Index(
+            "ix_threads_user_main",
+            "user_id",
+            unique=True,
+            postgresql_where=text("is_main = true"),
+        ),
+    )
 
 
 class Message(Base):
