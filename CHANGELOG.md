@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.0](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.2.1...v0.3.0) (2026-02-27)
+
+
+### Features
+
+* **runs:** add retry policy for failed runs ([#14](https://github.com/NicolasQueiroga/nicks-agent/issues/14)) ([0436778](https://github.com/NicolasQueiroga/nicks-agent/commit/0436778dbe04a55ca3a51dc3ea140309ef6b8b28))
+* **worker:** add Celery for background task processing ([#16](https://github.com/NicolasQueiroga/nicks-agent/issues/16)) ([6f70e2f](https://github.com/NicolasQueiroga/nicks-agent/commit/6f70e2fd5ea1b50dc11ffa1d019d6a612f5495d0))
+
+
+### Bug Fixes
+
+* **ci:** use RELEASE_PAT token for release-please to trigger CI ([#17](https://github.com/NicolasQueiroga/nicks-agent/issues/17)) ([1241f8a](https://github.com/NicolasQueiroga/nicks-agent/commit/1241f8afcfdcc1b5c277f09f9699df9ef4f53862))
+
 ## [0.2.1](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.2.0...v0.2.1) (2026-02-27)
 
 

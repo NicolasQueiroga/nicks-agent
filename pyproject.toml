@@ -1,6 +1,6 @@
 [project]
 name = "nicks-api"
-version = "0.2.1"
+version = "0.3.0"
 description = "Local-first, production-grade chat backend with FastAPI, Postgres, pgvector, and Redis"
 readme = "README.md"
 requires-python = ">=3.12"
