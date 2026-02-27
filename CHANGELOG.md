@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.3.0...v0.4.0) (2026-02-27)
+
+
+### Features
+
+* admin dashboard ([#18](https://github.com/NicolasQueiroga/nicks-agent/issues/18)) ([31952b9](https://github.com/NicolasQueiroga/nicks-agent/commit/31952b936273981fbc6b92b3b08cff7a75110f77))
+
 ## [0.3.0](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.2.1...v0.3.0) (2026-02-27)
 
 
