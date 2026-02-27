@@ -6,12 +6,15 @@ from uuid import uuid4
 
 import pytest
 
+from app.core.config import settings
+
 
 class MockThread:
     """Mock Thread model."""
 
-    def __init__(self, id=None):
+    def __init__(self, id=None, user_id=None):
         self.id = id or str(uuid4())
+        self.user_id = user_id
 
 
 class MockMessage:
@@ -38,6 +41,129 @@ class MockRun:
         self.finished_at = None
         self.error = None
         self.metadata_ = {}
+
+
+@pytest.mark.asyncio
+async def test_create_message_simple_uses_main_thread(mock_db, monkeypatch):
+    """Test simple /v1/messages endpoint uses main thread by default."""
+    from starlette.requests import Request
+
+    from app.api.routes import messages as messages_routes
+    from app.schemas import (
+        CreateMessageRequest,
+        CreateMessageResponse,
+        MessageResponse,
+        RunResponse,
+    )
+
+    # Mock user and main thread
+    user = MagicMock()
+    user.id = "user-123"
+    mock_thread = MockThread(id="thread-main", user_id=user.id)
+
+    monkeypatch.setattr(
+        messages_routes,
+        "get_user_main_thread",
+        AsyncMock(return_value=mock_thread),
+    )
+
+    now = datetime.now(UTC)
+    expected_response = CreateMessageResponse(
+        message=MessageResponse(
+            id="msg-1",
+            thread_id=mock_thread.id,
+            role="user",
+            content="Hello",
+            created_at=now,
+            metadata=None,
+        ),
+        run=RunResponse(
+            id="run-1",
+            thread_id=mock_thread.id,
+            status="queued",
+            created_at=now,
+            started_at=None,
+            finished_at=None,
+            error=None,
+            metadata=None,
+        ),
+    )
+
+    async def mock_create_internal(thread_id, _payload, _db, user_param, _idempotency_key):
+        assert thread_id == mock_thread.id
+        assert user_param == user
+        return expected_response
+
+    monkeypatch.setattr(
+        messages_routes,
+        "_create_message_internal",
+        AsyncMock(side_effect=mock_create_internal),
+    )
+
+    payload = CreateMessageRequest(content="Hello", role="user")
+    http_request = Request({"type": "http", "headers": []})
+
+    result = await messages_routes.create_message_simple(
+        payload,
+        mock_db,
+        settings.api_key,
+        user,
+        http_request,
+        stream=False,
+        idempotency_key=None,
+    )
+
+    assert result == expected_response
+
+
+@pytest.mark.asyncio
+async def test_list_messages_simple_uses_main_thread(mock_db, monkeypatch):
+    """Test simple /v1/messages list uses main thread by default."""
+    from app.api.routes import messages as messages_routes
+    from app.schemas import MessageResponse
+
+    # Mock user and main thread
+    user = MagicMock()
+    user.id = "user-456"
+    mock_thread = MockThread(id="thread-main", user_id=user.id)
+
+    monkeypatch.setattr(
+        messages_routes,
+        "get_user_main_thread",
+        AsyncMock(return_value=mock_thread),
+    )
+
+    expected_messages = [
+        MessageResponse(
+            id="msg-1",
+            thread_id=mock_thread.id,
+            role="user",
+            content="Hello",
+            created_at=datetime.now(UTC),
+            metadata=None,
+        )
+    ]
+
+    async def mock_list_messages(
+        thread_id, _db, _api_key, user_param, _limit, _offset
+    ):
+        assert thread_id == mock_thread.id
+        assert user_param == user
+        return expected_messages
+
+    monkeypatch.setattr(
+        messages_routes,
+        "list_messages",
+        AsyncMock(side_effect=mock_list_messages),
+    )
+
+    result = await messages_routes.list_messages_simple(
+        mock_db,
+        settings.api_key,
+        user,
+    )
+
+    assert result == expected_messages
 
 
 @pytest.mark.asyncio
@@ -77,7 +203,7 @@ async def test_create_message_success(mock_db, mock_redis, monkeypatch):
     mock_db.commit = mock_commit
 
     # Mock Redis
-    from app.services import redis_client, redis_memory
+    from app.services import redis_client, redis_memory, run_lock
 
     async def mock_get_redis():
         return mock_redis
@@ -86,9 +212,12 @@ async def test_create_message_success(mock_db, mock_redis, monkeypatch):
     monkeypatch.setattr(redis_client, "get_redis", mock_get_redis)
 
     # Mock the sync function
-    monkeypatch.setattr(
-        redis_memory, "sync_message_to_memory", AsyncMock()
-    )
+    monkeypatch.setattr(redis_memory, "sync_message_to_memory", AsyncMock())
+
+    # Mock run_lock functions
+    monkeypatch.setattr(run_lock, "check_idempotency", AsyncMock(return_value=(False, None, None)))
+    monkeypatch.setattr(run_lock, "acquire_run_lock", AsyncMock(return_value=True))
+    monkeypatch.setattr(run_lock, "store_idempotency", AsyncMock())
 
     # Mock the background task
     with patch("app.api.routes.messages.start_generation_task") as mock_start:
@@ -98,7 +227,10 @@ async def test_create_message_success(mock_db, mock_redis, monkeypatch):
         from app.schemas import CreateMessageRequest
 
         request = CreateMessageRequest(content="Hello, assistant!", role="user")
-        result = await create_message(thread_id, request, mock_db, "test-api-key")
+        # Use admin key (settings.api_key) so user=None (admin mode)
+        result = await create_message(
+            thread_id, request, mock_db, settings.api_key, user=None, idempotency_key=None
+        )
 
         assert result.message.content == "Hello, assistant!"
         assert result.message.role == "user"
@@ -122,7 +254,8 @@ async def test_create_message_thread_not_found(mock_db):
     request = CreateMessageRequest(content="Hello!", role="user")
 
     with pytest.raises(HTTPException) as exc_info:
-        await create_message("non-existent-thread", request, mock_db, "test-api-key")
+        # Use admin key (settings.api_key) so user=None (admin mode)
+        await create_message("non-existent-thread", request, mock_db, settings.api_key, user=None)
 
     assert exc_info.value.status_code == 404
 
@@ -131,10 +264,11 @@ async def test_create_message_thread_not_found(mock_db):
 async def test_list_messages(mock_db):
     """Test listing messages in a thread."""
     thread_id = str(uuid4())
+    mock_thread = MockThread(id=thread_id)
 
-    # Mock thread exists check
+    # Mock thread exists check - now returns full thread for access check
     thread_result = MagicMock()
-    thread_result.scalar_one_or_none.return_value = thread_id
+    thread_result.scalar_one_or_none.return_value = mock_thread
 
     # Mock messages result
     messages = [
@@ -149,7 +283,8 @@ async def test_list_messages(mock_db):
 
     from app.api.routes.messages import list_messages
 
-    result = await list_messages(thread_id, mock_db, "test-api-key")
+    # Use admin key (settings.api_key) so user=None (admin mode)
+    result = await list_messages(thread_id, mock_db, settings.api_key, user=None)
 
     assert len(result) == 2
     assert result[0].role == "user"
