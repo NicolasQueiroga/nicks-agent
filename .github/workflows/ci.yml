@@ -25,7 +25,7 @@ jobs:
         uses: astral-sh/setup-uv@v3
         with:
           version: "0.9"
-          enable-cache: true
+          enable-cache: false
 
       - name: Check lock file
         run: uv lock --dry-run
@@ -46,7 +46,7 @@ jobs:
         uses: astral-sh/setup-uv@v3
         with:
           version: "0.9"
-          enable-cache: true
+          enable-cache: false
 
       - name: Type check (mypy)
         run: uv run mypy src/ --ignore-missing-imports || echo "::warning::Mypy found type errors (non-blocking)"
@@ -87,7 +87,7 @@ jobs:
         uses: astral-sh/setup-uv@v3
         with:
           version: "0.9"
-          enable-cache: true
+          enable-cache: false
 
       - name: Run tests
         env:
@@ -122,7 +122,7 @@ jobs:
         uses: astral-sh/setup-uv@v3
         with:
           version: "0.9"
-          enable-cache: true
+          enable-cache: false
 
       - name: Check for security issues (bandit)
         run: uvx bandit -r src/ -c pyproject.toml || true
