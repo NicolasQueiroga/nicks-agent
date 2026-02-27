@@ -40,6 +40,8 @@ async def init_redis() -> Redis:
             settings.redis_url,
             encoding="utf-8",
             decode_responses=True,
+            max_connections=settings.redis_max_connections,
+            socket_keepalive=True,
         )
         # Verify connection
         await _redis.ping()
