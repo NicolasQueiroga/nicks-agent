@@ -103,7 +103,7 @@ async def get_or_load_messages(
         logger.debug("memory_cache_hit", thread_id=thread_id, count=len(messages))
         return messages
 
-    # Fallback to Postgres
+    # Fallback to Postgres (include all messages, including partial)
     logger.debug("memory_cache_miss", thread_id=thread_id)
     result = await db.execute(
         select(Message)

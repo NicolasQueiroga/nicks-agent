@@ -73,7 +73,9 @@ class UserResponse(BaseSchema):
     display_name: str | None = None
     timezone: str
     is_active: bool
+    is_admin: bool
     created_at: datetime
+    updated_at: datetime
     last_seen_at: datetime | None = None
 
 
@@ -123,6 +125,7 @@ class MessageResponse(BaseSchema):
     thread_id: str
     role: str
     content: str
+    status: str = "completed"  # 'completed' or 'partial'
     created_at: datetime
     metadata: dict[str, Any] | None = Field(default=None, alias="metadata_")
 

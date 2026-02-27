@@ -6,8 +6,8 @@ export interface User {
   email: string | null
   display_name: string | null
   timezone: string
-  preferences: Record<string, unknown>
   is_active: boolean
+  is_admin: boolean
   created_at: string
   updated_at: string
   last_seen_at: string | null
@@ -31,6 +31,7 @@ export interface Message {
   thread_id: string
   role: 'user' | 'assistant' | 'system'
   content: string
+  status: 'completed' | 'partial'
   created_at: string
   metadata: Record<string, unknown> | null
 }

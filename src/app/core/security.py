@@ -13,11 +13,11 @@ USER_TOKEN_PREFIX = "napi_"
 
 
 async def verify_api_key(
-    _request: Request,
+    request: Request,
     api_key: str | None = Security(api_key_header),
 ) -> str:
     """
-    Verify the API key from request header.
+    Verify the API key from request header or query parameter.
 
     Supports two types of keys:
     1. Admin key (from env) - for administrative access
@@ -26,6 +26,9 @@ async def verify_api_key(
     This function only validates that a key is present and is either
     the admin key or has the correct user key format.
     The actual user lookup happens in the get_current_user dependency.
+
+    Also accepts api_key as a query parameter for SSE connections
+    (browsers can't set custom headers with EventSource).
 
     Args:
         request: The incoming request
@@ -37,10 +40,14 @@ async def verify_api_key(
     Raises:
         HTTPException: If API key is missing or malformed
     """
+    # Also check query params for SSE connections
+    if api_key is None:
+        api_key = request.query_params.get("api_key")
+
     if api_key is None:
         raise HTTPException(
             status_code=401,
-            detail="Missing API key. Provide X-API-Key header.",
+            detail="Missing API key. Provide X-API-Key header or api_key query param.",
             headers={"WWW-Authenticate": "ApiKey"},
         )
 

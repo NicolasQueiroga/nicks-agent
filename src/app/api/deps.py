@@ -13,7 +13,7 @@ from app.core.security import (
 )
 from app.db.models import User
 from app.db.session import get_db
-from app.services.user_auth import get_user_by_api_key, update_last_seen
+from app.services.user_auth import UserDisabledError, get_user_by_api_key, update_last_seen
 
 # Type aliases for common dependencies
 DbSession = Annotated[AsyncSession, Depends(get_db)]
@@ -46,7 +46,14 @@ async def get_current_user(
 
     # User key - look up in database
     if is_user_key(api_key):
-        user = await get_user_by_api_key(db, api_key)
+        try:
+            user = await get_user_by_api_key(db, api_key)
+        except UserDisabledError:
+            raise HTTPException(
+                status_code=403,
+                detail="Your account has been disabled. Please contact support.",
+            )
+
         if user is None:
             raise HTTPException(
                 status_code=401,

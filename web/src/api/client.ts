@@ -61,9 +61,27 @@ export const health = {
   check: () => request<HealthResponse>('/health'),
 }
 
+// Onboarding
+export const onboarding = {
+  status: () => request<{ needs_onboarding: boolean; has_admin: boolean }>('/v1/users/onboarding/status'),
+  setup: (data: CreateUserRequest) =>
+    request<UserWithKey>('/v1/users/onboarding/setup', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+}
+
 // Users
 export const users = {
-  list: () => request<User[]>('/v1/users'),
+  list: (params?: { limit?: number; offset?: number }) => {
+    const searchParams = new URLSearchParams()
+    if (params?.limit) searchParams.set('limit', params.limit.toString())
+    if (params?.offset) searchParams.set('offset', params.offset.toString())
+    const qs = searchParams.toString()
+    return request<User[]>(`/v1/users${qs ? `?${qs}` : ''}`)
+  },
+  listAll: () => request<User[]>('/v1/users?limit=100'),
+  count: () => request<{ count: number }>('/v1/users/count'),
   get: (id: string) => request<User>(`/v1/users/${id}`),
   create: (data: CreateUserRequest) =>
     request<UserWithKey>('/v1/users', {
@@ -74,12 +92,32 @@ export const users = {
     request<{ api_key: string }>(`/v1/users/${id}/regenerate-key`, {
       method: 'POST',
     }),
+  activate: (id: string) =>
+    request<User>(`/v1/users/${id}/activate`, { method: 'PATCH' }),
+  deactivate: (id: string) =>
+    request<User>(`/v1/users/${id}/deactivate`, { method: 'PATCH' }),
+  promote: (id: string) =>
+    request<User>(`/v1/users/${id}/promote`, { method: 'PATCH' }),
+  demote: (id: string) =>
+    request<User>(`/v1/users/${id}/demote`, { method: 'PATCH' }),
 }
 
 // Threads
 export const threads = {
-  list: (userId?: string) =>
-    request<Thread[]>(userId ? `/v1/users/${userId}/threads` : '/v1/threads'),
+  list: (params?: { user_id?: string; limit?: number; offset?: number }) => {
+    const searchParams = new URLSearchParams()
+    if (params?.user_id) searchParams.set('user_id', params.user_id)
+    if (params?.limit) searchParams.set('limit', params.limit.toString())
+    if (params?.offset) searchParams.set('offset', params.offset.toString())
+    const qs = searchParams.toString()
+    return request<Thread[]>(`/v1/threads${qs ? `?${qs}` : ''}`)
+  },
+  count: (params?: { user_id?: string }) => {
+    const searchParams = new URLSearchParams()
+    if (params?.user_id) searchParams.set('user_id', params.user_id)
+    const qs = searchParams.toString()
+    return request<{ count: number }>(`/v1/threads/count${qs ? `?${qs}` : ''}`)
+  },
   get: (id: string) => request<Thread>(`/v1/threads/${id}`),
   create: (data: CreateThreadRequest) =>
     request<Thread>('/v1/threads', {
@@ -111,6 +149,22 @@ export const messages = {
 
 // Runs
 export const runs = {
+  list: (params?: { status?: string; thread_id?: string; limit?: number; offset?: number }) => {
+    const searchParams = new URLSearchParams()
+    if (params?.status) searchParams.set('status', params.status)
+    if (params?.thread_id) searchParams.set('thread_id', params.thread_id)
+    if (params?.limit) searchParams.set('limit', params.limit.toString())
+    if (params?.offset) searchParams.set('offset', params.offset.toString())
+    const qs = searchParams.toString()
+    return request<Run[]>(`/v1/runs${qs ? `?${qs}` : ''}`)
+  },
+  count: (params?: { status?: string; thread_id?: string }) => {
+    const searchParams = new URLSearchParams()
+    if (params?.status) searchParams.set('status', params.status)
+    if (params?.thread_id) searchParams.set('thread_id', params.thread_id)
+    const qs = searchParams.toString()
+    return request<{ count: number }>(`/v1/runs/count${qs ? `?${qs}` : ''}`)
+  },
   get: (id: string) => request<Run>(`/v1/runs/${id}`),
   cancel: (id: string) =>
     request<Run>(`/v1/runs/${id}/cancel`, { method: 'POST' }),
@@ -120,6 +174,7 @@ export const runs = {
 
 export const api = {
   health,
+  onboarding,
   users,
   threads,
   messages,

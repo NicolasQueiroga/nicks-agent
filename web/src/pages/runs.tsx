@@ -1,186 +1,384 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, XCircle, RotateCcw } from 'lucide-react'
+import {
+  RefreshCw,
+  XCircle,
+  RotateCcw,
+  Filter,
+  ChevronDown,
+  Clock,
+  CheckCircle,
+  AlertCircle,
+  Loader2,
+  Ban,
+  Copy,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { ConfirmDialog } from '@/components/ui/dialog'
+import { Dropdown, DropdownItem } from '@/components/ui/dropdown'
+import { Pagination } from '@/components/ui/pagination'
+import { usePagination } from '@/hooks/usePagination'
 import { api } from '@/api/client'
 import type { Run } from '@/types/api'
 
-const statusVariant = (status: Run['status']) => {
-  switch (status) {
-    case 'completed':
-      return 'success'
-    case 'failed':
-      return 'destructive'
-    case 'cancelled':
-      return 'secondary'
-    case 'running':
-      return 'default'
-    case 'queued':
-      return 'outline'
-    default:
-      return 'secondary'
+const STATUS_OPTIONS = [
+  { value: '', label: 'All Statuses' },
+  { value: 'queued', label: 'Queued' },
+  { value: 'running', label: 'Running' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'failed', label: 'Failed' },
+  { value: 'cancelled', label: 'Cancelled' },
+]
+
+const statusConfig: Record<
+  string,
+  {
+    icon: typeof Clock
+    variant: 'outline' | 'default' | 'success' | 'destructive' | 'secondary'
+    color: string
+    spin?: boolean
   }
+> = {
+  queued: { icon: Clock, variant: 'outline', color: 'text-muted-foreground' },
+  running: { icon: Loader2, variant: 'default', color: 'text-blue-400', spin: true },
+  completed: { icon: CheckCircle, variant: 'success', color: 'text-green-400' },
+  failed: { icon: AlertCircle, variant: 'destructive', color: 'text-red-400' },
+  cancelled: { icon: Ban, variant: 'secondary', color: 'text-muted-foreground' },
 }
 
 export function RunsPage() {
-  const [runId, setRunId] = useState('')
   const [selectedRun, setSelectedRun] = useState<Run | null>(null)
+  const [confirmCancel, setConfirmCancel] = useState<Run | null>(null)
+  const [confirmRetry, setConfirmRetry] = useState<Run | null>(null)
   const queryClient = useQueryClient()
 
-  const { refetch, isFetching } = useQuery({
-    queryKey: ['run', runId],
-    queryFn: () => api.runs.get(runId),
-    enabled: false,
+  const { page, limit, offset, setPage, setLimit, getParam, setParam, setParams } = usePagination({
+    defaultLimit: 20,
   })
+
+  const statusFilter = getParam('status') || ''
+  const threadFilter = getParam('thread_id') || ''
+
+  const { data: runsCount } = useQuery({
+    queryKey: ['runs', 'count', statusFilter, threadFilter],
+    queryFn: () =>
+      api.runs.count({
+        status: statusFilter || undefined,
+        thread_id: threadFilter || undefined,
+      }),
+  })
+
+  const { data: runs, isLoading, refetch } = useQuery({
+    queryKey: ['runs', statusFilter, threadFilter, limit, offset],
+    queryFn: () =>
+      api.runs.list({
+        status: statusFilter || undefined,
+        thread_id: threadFilter || undefined,
+        limit,
+        offset,
+      }),
+    refetchInterval: 10000, // Auto-refresh every 10s
+  })
+
+  const totalPages = Math.ceil((runsCount?.count || 0) / limit)
 
   const cancelMutation = useMutation({
     mutationFn: api.runs.cancel,
-    onSuccess: (data) => {
-      setSelectedRun(data)
-      queryClient.invalidateQueries({ queryKey: ['run', data.id] })
+    onSuccess: () => {
+      setConfirmCancel(null)
+      queryClient.invalidateQueries({ queryKey: ['runs'] })
     },
   })
 
   const retryMutation = useMutation({
     mutationFn: api.runs.retry,
-    onSuccess: (data) => {
-      setSelectedRun(data)
-      setRunId(data.id)
+    onSuccess: () => {
+      setConfirmRetry(null)
+      queryClient.invalidateQueries({ queryKey: ['runs'] })
     },
   })
 
-  const handleSearch = async () => {
-    if (!runId) return
-    const result = await refetch()
-    if (result.data) {
-      setSelectedRun(result.data)
-    }
+  const getStatusConfig = (status: Run['status']) => statusConfig[status] || statusConfig.queued
+
+  const copyRunLink = (run: Run) => {
+    const url = new URL(window.location.href)
+    url.searchParams.set('run', run.id)
+    navigator.clipboard.writeText(url.toString())
   }
+
+  // Check if a specific run is selected via URL
+  const urlRunId = getParam('run')
+  const { data: urlRun } = useQuery({
+    queryKey: ['run', urlRunId],
+    queryFn: () => api.runs.get(urlRunId!),
+    enabled: !!urlRunId && !selectedRun,
+  })
+
+  // Show URL-specified run if no run is selected
+  const displayRun = selectedRun || urlRun || null
 
   return (
     <div className="space-y-8">
-      <div>
-        <h1 className="text-3xl font-bold">Runs</h1>
-        <p className="text-muted-foreground">
-          Monitor and manage generation runs
-        </p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-bold">Runs</h1>
+          <p className="text-muted-foreground">
+            Monitor and manage generation runs ({runsCount?.count || 0} total)
+          </p>
+        </div>
+        <Button variant="outline" onClick={() => refetch()}>
+          <RefreshCw className="mr-2 h-4 w-4" />
+          Refresh
+        </Button>
       </div>
 
-      {/* Search */}
+      {/* Filters */}
       <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">Lookup Run</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="flex gap-2">
+        <CardContent className="pt-6">
+          <div className="flex flex-wrap gap-4">
+            <div className="flex items-center gap-2">
+              <Filter className="h-4 w-4 text-muted-foreground" />
+              <span className="text-sm text-muted-foreground">Filters:</span>
+            </div>
+
+            <Dropdown
+              trigger={
+                <Button variant="outline" size="sm">
+                  {STATUS_OPTIONS.find((o) => o.value === statusFilter)?.label || 'Status'}
+                  <ChevronDown className="ml-2 h-4 w-4" />
+                </Button>
+              }
+              align="start"
+            >
+              {STATUS_OPTIONS.map((option) => (
+                <DropdownItem
+                  key={option.value}
+                  onClick={() => setParams({ status: option.value || null, page: null })}
+                >
+                  {option.label}
+                </DropdownItem>
+              ))}
+            </Dropdown>
+
             <Input
-              placeholder="Enter run ID..."
-              value={runId}
-              onChange={(e) => setRunId(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+              placeholder="Filter by thread ID..."
+              value={threadFilter}
+              onChange={(e) => setParams({ thread_id: e.target.value || null, page: null })}
+              className="h-8 w-64"
             />
-            <Button onClick={handleSearch} disabled={isFetching || !runId}>
-              {isFetching ? (
-                <RefreshCw className="h-4 w-4 animate-spin" />
-              ) : (
-                'Search'
-              )}
-            </Button>
+
+            {(statusFilter || threadFilter) && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setParams({ status: null, thread_id: null, page: null })}
+              >
+                Clear filters
+              </Button>
+            )}
           </div>
         </CardContent>
       </Card>
 
-      {/* Run Details */}
-      {selectedRun && (
+      {/* Runs Table */}
+      <Card>
+        <CardContent className="p-0">
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="border-b border-border">
+                  <th className="px-6 py-3 text-left text-sm font-medium text-muted-foreground">
+                    Status
+                  </th>
+                  <th className="px-6 py-3 text-left text-sm font-medium text-muted-foreground">
+                    Run ID
+                  </th>
+                  <th className="px-6 py-3 text-left text-sm font-medium text-muted-foreground">
+                    Thread
+                  </th>
+                  <th className="px-6 py-3 text-left text-sm font-medium text-muted-foreground">
+                    Created
+                  </th>
+                  <th className="px-6 py-3 text-left text-sm font-medium text-muted-foreground">
+                    Duration
+                  </th>
+                  <th className="px-6 py-3 text-right text-sm font-medium text-muted-foreground">
+                    Actions
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {isLoading ? (
+                  <tr>
+                    <td colSpan={6} className="px-6 py-8 text-center text-muted-foreground">
+                      Loading runs...
+                    </td>
+                  </tr>
+                ) : !runs || runs.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-6 py-8 text-center text-muted-foreground">
+                      No runs found
+                    </td>
+                  </tr>
+                ) : (
+                  runs.map((run) => {
+                    const config = getStatusConfig(run.status)
+                    const StatusIcon = config.icon
+                    const duration =
+                      run.finished_at && run.started_at
+                        ? Math.round(
+                            (new Date(run.finished_at).getTime() -
+                              new Date(run.started_at).getTime()) /
+                              1000
+                          )
+                        : null
+
+                    return (
+                      <tr
+                        key={run.id}
+                        className={`border-b border-border hover:bg-muted/50 cursor-pointer ${
+                          displayRun?.id === run.id ? 'bg-muted/50' : ''
+                        }`}
+                        onClick={() => {
+                          setSelectedRun(run)
+                          setParam('run', run.id)
+                        }}
+                      >
+                        <td className="px-6 py-4">
+                          <Badge variant={config.variant} className="gap-1">
+                            <StatusIcon
+                              className={`h-3 w-3 ${config.color} ${config.spin ? 'animate-spin' : ''}`}
+                            />
+                            {run.status}
+                          </Badge>
+                        </td>
+                        <td className="px-6 py-4">
+                          <code className="text-sm">{run.id.slice(0, 8)}...</code>
+                        </td>
+                        <td className="px-6 py-4">
+                          <code className="text-sm text-muted-foreground">
+                            {run.thread_id.slice(0, 8)}...
+                          </code>
+                        </td>
+                        <td className="px-6 py-4 text-sm text-muted-foreground">
+                          {new Date(run.created_at).toLocaleString()}
+                        </td>
+                        <td className="px-6 py-4 text-sm text-muted-foreground">
+                          {duration !== null ? `${duration}s` : '-'}
+                        </td>
+                        <td className="px-6 py-4 text-right">
+                          <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+                            {(run.status === 'queued' || run.status === 'running') && (
+                              <Button variant="ghost" size="sm" onClick={() => setConfirmCancel(run)}>
+                                <XCircle className="h-4 w-4" />
+                              </Button>
+                            )}
+                            {run.status === 'failed' && (
+                              <Button variant="ghost" size="sm" onClick={() => setConfirmRetry(run)}>
+                                <RotateCcw className="h-4 w-4" />
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Pagination */}
+          {totalPages > 0 && (
+            <div className="border-t border-border p-4">
+              <Pagination
+                page={page}
+                totalPages={totalPages}
+                totalItems={runsCount?.count}
+                limit={limit}
+                onPageChange={setPage}
+                onLimitChange={setLimit}
+              />
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Run Details Panel */}
+      {displayRun && (
         <Card>
           <CardHeader>
             <div className="flex items-center justify-between">
               <CardTitle className="text-lg">Run Details</CardTitle>
               <div className="flex gap-2">
-                {selectedRun.status === 'running' && (
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    onClick={() => cancelMutation.mutate(selectedRun.id)}
-                    disabled={cancelMutation.isPending}
-                  >
-                    <XCircle className="mr-2 h-4 w-4" />
-                    Cancel
-                  </Button>
-                )}
-                {selectedRun.status === 'failed' && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => retryMutation.mutate(selectedRun.id)}
-                    disabled={retryMutation.isPending}
-                  >
-                    <RotateCcw className="mr-2 h-4 w-4" />
-                    Retry
-                  </Button>
-                )}
+                <Button variant="outline" size="sm" onClick={() => copyRunLink(displayRun)}>
+                  <Copy className="mr-2 h-4 w-4" />
+                  Copy Link
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setSelectedRun(null)
+                    setParam('run', null)
+                  }}
+                >
+                  Close
+                </Button>
               </div>
             </div>
           </CardHeader>
           <CardContent>
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
               <div>
                 <p className="text-sm text-muted-foreground">Run ID</p>
-                <p className="font-mono text-sm">{selectedRun.id}</p>
+                <p className="break-all font-mono text-sm">{displayRun.id}</p>
               </div>
               <div>
                 <p className="text-sm text-muted-foreground">Thread ID</p>
-                <p className="font-mono text-sm">{selectedRun.thread_id}</p>
+                <p className="break-all font-mono text-sm">{displayRun.thread_id}</p>
               </div>
               <div>
                 <p className="text-sm text-muted-foreground">Status</p>
-                <Badge variant={statusVariant(selectedRun.status)}>
-                  {selectedRun.status}
+                <Badge variant={getStatusConfig(displayRun.status).variant}>
+                  {displayRun.status}
                 </Badge>
               </div>
               <div>
                 <p className="text-sm text-muted-foreground">Created</p>
-                <p className="text-sm">
-                  {new Date(selectedRun.created_at).toLocaleString()}
-                </p>
+                <p className="text-sm">{new Date(displayRun.created_at).toLocaleString()}</p>
               </div>
-              {selectedRun.started_at && (
+              {displayRun.started_at && (
                 <div>
                   <p className="text-sm text-muted-foreground">Started</p>
-                  <p className="text-sm">
-                    {new Date(selectedRun.started_at).toLocaleString()}
-                  </p>
+                  <p className="text-sm">{new Date(displayRun.started_at).toLocaleString()}</p>
                 </div>
               )}
-              {selectedRun.finished_at && (
+              {displayRun.finished_at && (
                 <div>
                   <p className="text-sm text-muted-foreground">Finished</p>
-                  <p className="text-sm">
-                    {new Date(selectedRun.finished_at).toLocaleString()}
-                  </p>
+                  <p className="text-sm">{new Date(displayRun.finished_at).toLocaleString()}</p>
                 </div>
               )}
               <div>
                 <p className="text-sm text-muted-foreground">Retries</p>
                 <p className="text-sm">
-                  {selectedRun.retry_count} / {selectedRun.max_retries}
+                  {displayRun.retry_count} / {displayRun.max_retries}
                 </p>
               </div>
-              {selectedRun.original_run_id && (
+              {displayRun.original_run_id && (
                 <div>
                   <p className="text-sm text-muted-foreground">Original Run</p>
-                  <p className="font-mono text-sm">
-                    {selectedRun.original_run_id}
-                  </p>
+                  <p className="break-all font-mono text-sm">{displayRun.original_run_id}</p>
                 </div>
               )}
-              {selectedRun.error && (
-                <div className="md:col-span-2">
+              {displayRun.error && (
+                <div className="md:col-span-2 lg:col-span-3">
                   <p className="text-sm text-muted-foreground">Error</p>
-                  <p className="text-sm text-destructive">{selectedRun.error}</p>
+                  <p className="text-sm text-destructive">{displayRun.error}</p>
                 </div>
               )}
             </div>
@@ -188,15 +386,28 @@ export function RunsPage() {
         </Card>
       )}
 
-      {/* Instructions */}
-      <Card>
-        <CardContent className="pt-6">
-          <p className="text-sm text-muted-foreground">
-            <strong>Tip:</strong> Run IDs are returned when you send a message.
-            Check the response or look at the SSE events to find the run ID.
-          </p>
-        </CardContent>
-      </Card>
+      {/* Cancel Confirmation */}
+      <ConfirmDialog
+        open={!!confirmCancel}
+        onOpenChange={(open) => !open && setConfirmCancel(null)}
+        title="Cancel Run?"
+        description="This will attempt to cancel the run. The cancellation may take a moment to complete."
+        confirmText="Cancel Run"
+        variant="destructive"
+        onConfirm={() => confirmCancel && cancelMutation.mutate(confirmCancel.id)}
+        loading={cancelMutation.isPending}
+      />
+
+      {/* Retry Confirmation */}
+      <ConfirmDialog
+        open={!!confirmRetry}
+        onOpenChange={(open) => !open && setConfirmRetry(null)}
+        title="Retry Run?"
+        description={`This will create a new run to retry the failed generation. Retry ${(confirmRetry?.retry_count || 0) + 1} of ${confirmRetry?.max_retries || 3}.`}
+        confirmText="Retry"
+        onConfirm={() => confirmRetry && retryMutation.mutate(confirmRetry.id)}
+        loading={retryMutation.isPending}
+      />
     </div>
   )
 }

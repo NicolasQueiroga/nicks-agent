@@ -20,8 +20,8 @@ export function LoginPage() {
       // Store the key first
       localStorage.setItem('apiKey', apiKey)
       
-      // Test the key by calling health
-      await api.health.check()
+      // Test the key by calling an authenticated endpoint
+      await api.users.list()
       
       // Redirect to dashboard
       navigate('/')

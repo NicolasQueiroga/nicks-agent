@@ -11,15 +11,15 @@ export function DashboardPage() {
     refetchInterval: 30000, // Refresh every 30s
   })
 
-  const { data: users } = useQuery({
-    queryKey: ['users'],
-    queryFn: api.users.list,
+  const { data: usersCount } = useQuery({
+    queryKey: ['users', 'count'],
+    queryFn: api.users.count,
   })
 
   const stats = [
     {
       name: 'Total Users',
-      value: users?.length ?? 0,
+      value: usersCount?.count ?? 0,
       icon: Users,
       change: '+2 this week',
     },

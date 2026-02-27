@@ -108,11 +108,35 @@ async def get_main_thread(
     )
 
 
+@router.get("/count")
+async def count_threads(
+    db: DbSession,
+    api_key: ApiKey,
+    user: CurrentUser,
+    user_id: str | None = None,
+) -> dict[str, int]:
+    """Count total threads."""
+    from sqlalchemy import func
+
+    query = select(func.count(Thread.id))
+
+    if not is_admin_key(api_key) and user:
+        query = query.where(Thread.user_id == user.id)
+    elif user_id:
+        query = query.where(Thread.user_id == user_id)
+
+    result = await db.execute(query)
+    count = result.scalar() or 0
+
+    return {"count": count}
+
+
 @router.get("", response_model=list[ThreadResponse])
 async def list_threads(
     db: DbSession,
     api_key: ApiKey,
     user: CurrentUser,
+    user_id: str | None = None,
     limit: int = 50,
     offset: int = 0,
 ) -> list[ThreadResponse]:
@@ -120,12 +144,13 @@ async def list_threads(
     List threads.
 
     For users, lists their own threads.
-    For admin, lists all threads.
+    For admin, lists all threads (or filter by user_id).
 
     Args:
         db: Database session
         api_key: API key
         user: The current user (or None for admin)
+        user_id: Filter by user ID (admin only)
         limit: Maximum number of threads to return
         offset: Number of threads to skip
 
@@ -135,7 +160,11 @@ async def list_threads(
     query = select(Thread).order_by(Thread.created_at.desc()).offset(offset).limit(limit)
 
     if not is_admin_key(api_key) and user:
+        # Regular user can only see their own threads
         query = query.where(Thread.user_id == user.id)
+    elif user_id:
+        # Admin filtering by user_id
+        query = query.where(Thread.user_id == user_id)
 
     result = await db.execute(query)
     threads = result.scalars().all()
