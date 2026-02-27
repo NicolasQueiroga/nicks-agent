@@ -232,7 +232,13 @@ Choose one (recommended is DB + worker):
 ## Phase 11 — Security hardening (even on Tailscale)
 
 * [ ] payload size limits
-* [ ] stricter API key rotation support
+* [ ] Enhanced API key system:
+
+  * [ ] Multiple keys per user (name: "WhatsApp Bot", "CLI", etc.)
+  * [ ] Optional expiry per key
+  * [ ] Key scoping (read-only, read-write, admin)
+  * [ ] Audit trail (last_used_at, last_used_ip)
+  * [ ] Soft revoke (is_active flag)
 * [ ] secrets redaction in events/logs/tool outputs
 * [ ] backup/export:
 
