@@ -52,7 +52,7 @@ jobs:
           uvx bandit -r src/ -c pyproject.toml -f json -o bandit-report.json || true
 
       - name: Upload bandit report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: bandit-security-report
