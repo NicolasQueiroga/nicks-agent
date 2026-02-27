@@ -161,6 +161,39 @@
             },
             "description": "Delete a user and all their data (admin only).\n\nThis cascades to delete all threads, messages, and runs."
           }
+        },
+        {
+          "name": "Regenerate User Key (Admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.collectionVariables.set('userKey', jsonData.api_key);",
+                  "    console.log('New API Key:', jsonData.api_key);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{adminKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/{{userId}}/regenerate-key",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "users", "{{userId}}", "regenerate-key"]
+            },
+            "description": "Regenerate a user's API key (admin only).\n\nUse this when a user loses their API key and cannot authenticate.\n\nThe old key is **immediately invalidated**."
+          }
         }
       ]
     },

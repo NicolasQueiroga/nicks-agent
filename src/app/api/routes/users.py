@@ -159,6 +159,50 @@ async def regenerate_user_api_key(
     return RegenerateKeyResponse(api_key=new_key)
 
 
+@router.post("/{user_id}/regenerate-key", response_model=RegenerateKeyResponse)
+async def admin_regenerate_user_key(
+    user_id: str,
+    db: DbSession,
+    api_key: ApiKey,
+) -> RegenerateKeyResponse:
+    """
+    Regenerate a user's API key (admin only).
+
+    Use this when a user loses their API key and cannot authenticate.
+    The old key is immediately invalidated.
+
+    Args:
+        user_id: The user ID
+        db: Database session
+        api_key: Admin API key
+
+    Returns:
+        The new API key
+
+    Raises:
+        HTTPException: If not admin or user not found
+    """
+    if not is_admin_key(api_key):
+        raise HTTPException(
+            status_code=403,
+            detail="Only admin can regenerate user keys",
+        )
+
+    # Check user exists
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+
+    if user is None:
+        raise HTTPException(status_code=404, detail=f"User {user_id} not found")
+
+    new_key = await regenerate_api_key(db, user_id)
+    await db.commit()
+
+    logger.info("Admin regenerated API key for user", user_id=user_id)
+
+    return RegenerateKeyResponse(api_key=new_key)
+
+
 @router.get("/{user_id}", response_model=UserResponse)
 async def get_user_by_id(
     user_id: str,
