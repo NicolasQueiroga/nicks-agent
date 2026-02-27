@@ -1,12 +1,13 @@
 """Redis short-term memory for conversation context."""
 
-import json
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.json import json_dumps, json_loads
 from app.core.logging import get_logger
 from app.db.models import Message
 from app.services.redis_client import get_redis
@@ -39,7 +40,7 @@ async def push_message(
     max_messages = max_messages or settings.short_term_memory_size
 
     # Serialize message
-    serialized = json.dumps(message)
+    serialized = json_dumps(message)
 
     # Push to list and trim in a pipeline
     async with redis.pipeline(transaction=True) as pipe:
@@ -73,7 +74,7 @@ async def get_recent_messages(
     else:
         messages = await redis.lrange(key, 0, -1)
 
-    return [json.loads(msg) for msg in messages]
+    return [json_loads(msg) for msg in messages]
 
 
 async def get_or_load_messages(
@@ -127,7 +128,7 @@ async def get_or_load_messages(
     if messages:
         redis = await get_redis()
         key = _thread_memory_key(thread_id)
-        serialized = [json.dumps(m) for m in messages]
+        serialized = [json_dumps(m) for m in messages]
 
         async with redis.pipeline(transaction=True) as pipe:
             await pipe.delete(key)
@@ -171,12 +172,10 @@ async def sync_message_to_memory(
         role: Message role
         content: Message content
     """
-    from datetime import datetime
-
     message = {
         "id": message_id,
         "role": role,
         "content": content,
-        "created_at": datetime.utcnow().isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
     }
     await push_message(thread_id, message)
