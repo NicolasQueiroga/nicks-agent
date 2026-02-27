@@ -61,6 +61,12 @@ class Settings(BaseSettings):
     stale_running_timeout_seconds: int = Field(default=900)  # 15 min for running runs
     stale_run_check_interval_seconds: int = Field(default=60)  # check every minute
 
+    # Retry policy
+    run_max_retries: int = Field(default=3)  # max retry attempts
+    run_retry_base_delay_seconds: float = Field(default=1.0)  # base delay for backoff
+    run_retry_max_delay_seconds: float = Field(default=30.0)  # max delay cap
+    run_retry_exponential_base: float = Field(default=2.0)  # exponential backoff base
+
     # Connection pools
     db_pool_size: int = Field(default=5)
     db_max_overflow: int = Field(default=10)
