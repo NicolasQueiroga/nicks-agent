@@ -13,6 +13,7 @@ from app.api.middleware import LoggingMiddleware, RateLimitMiddleware, RequestId
 from app.core.config import settings
 from app.core.logging import get_logger, setup_logging
 from app.db.session import close_db, init_db
+from app.services.chat_runner import cleanup_stale_runs, start_periodic_cleanup, stop_periodic_cleanup
 from app.services.llm import close_providers, initialize_provider
 from app.services.redis_client import close_redis, init_redis
 
@@ -42,8 +43,14 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         # Initialize Redis
         await init_redis()
 
+        # Clean up runs left in incomplete state from previous shutdown
+        await cleanup_stale_runs()
+
         # Initialize LLM provider
         initialize_provider()
+
+        # Start periodic stale-run cleanup
+        start_periodic_cleanup()
 
         logger.info("application_started", version=__version__)
         yield
@@ -55,6 +62,9 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     finally:
         # Shutdown
         logger.info("application_shutting_down")
+
+        # Stop background tasks
+        await stop_periodic_cleanup()
 
         # Close connections in reverse order
         await close_providers()

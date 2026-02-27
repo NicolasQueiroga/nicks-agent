@@ -1,12 +1,14 @@
 """Chat generation runner with Redis event streaming."""
 
 import asyncio
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, cast, func, or_, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.db.models import Message, Run, RunEvent
 from app.db.session import get_db_context
@@ -33,27 +35,27 @@ async def _update_run_status(
     if error is not None:
         values["error"] = error
     if started:
-        values["started_at"] = datetime.utcnow()
+        values["started_at"] = datetime.now(UTC)
     if finished:
-        values["finished_at"] = datetime.utcnow()
+        values["finished_at"] = datetime.now(UTC)
     if metadata:
-        # Merge with existing metadata
-        result = await db.execute(select(Run.metadata_).where(Run.id == run_id))
-        existing = result.scalar() or {}
-        values["metadata_"] = {**existing, **metadata}
+        # Server-side JSONB merge using PostgreSQL || operator
+        values["metadata_"] = func.coalesce(Run.metadata_, cast({}, JSONB)).op("||")(
+            cast(metadata, JSONB)
+        )
 
     await db.execute(update(Run).where(Run.id == run_id).values(**values))
     await db.commit()
 
 
-async def _save_event_to_db(
+async def _stage_event_to_db(
     db: AsyncSession,
     run_id: str,
     seq: int,
     event_type: str,
     data: dict[str, Any] | None = None,
 ) -> None:
-    """Save an event to the database for audit."""
+    """Stage an event for DB insert. Caller must commit."""
     event = RunEvent(
         run_id=run_id,
         seq=seq,
@@ -200,8 +202,8 @@ async def run_generation(
             )
 
             # Save important events to DB for audit
-            await _save_event_to_db(db, run_id, 1, "run.created", {"thread_id": thread_id})
-            await _save_event_to_db(
+            await _stage_event_to_db(db, run_id, 1, "run.created", {"thread_id": thread_id})
+            await _stage_event_to_db(
                 db,
                 run_id,
                 seq,
@@ -289,3 +291,154 @@ def _task_done_callback(task: asyncio.Task[None], run_id: str) -> None:
             run_id=run_id,
             error=str(task.exception()),
         )
+
+
+# ---------------------------------------------------------------------------
+# Run cleanup (startup + periodic)
+# ---------------------------------------------------------------------------
+
+async def cleanup_stale_runs() -> None:
+    """
+    Mark any runs stuck in 'queued' or 'running' as 'failed'.
+
+    Called during startup to clean up runs that were interrupted
+    by a server restart.
+    """
+    async with get_db_context() as db:
+        result = await db.execute(
+            update(Run)
+            .where(Run.status.in_(["queued", "running"]))
+            .values(
+                status="failed",
+                error="Server restarted before completion",
+                finished_at=datetime.now(UTC),
+            )
+            .returning(Run.id)
+        )
+        failed_ids = [row[0] for row in result.fetchall()]
+        await db.commit()
+
+        if failed_ids:
+            logger.warning(
+                "stale_runs_cleaned",
+                count=len(failed_ids),
+                run_ids=failed_ids[:20],  # cap log size
+            )
+            # Emit run.failed events so SSE clients get a clean termination
+            for run_id in failed_ids:
+                try:
+                    await emit_event(
+                        run_id,
+                        "run.failed",
+                        {"error": "Server restarted before completion", "run_id": run_id},
+                    )
+                except Exception:
+                    pass  # Redis may not be available yet
+        else:
+            logger.info("no_stale_runs_found")
+
+
+# Periodic cleanup task
+_cleanup_task: asyncio.Task[None] | None = None
+
+
+async def _periodic_run_cleanup(
+    interval: int,
+    queued_timeout: int,
+    running_timeout: int,
+) -> None:
+    """
+    Periodically check for stuck runs and mark them as failed.
+
+    Args:
+        interval: Seconds between checks
+        queued_timeout: Seconds after which a 'queued' run is considered stale
+        running_timeout: Seconds after which a 'running' run is considered stale
+    """
+    while True:
+        try:
+            await asyncio.sleep(interval)
+            queued_cutoff = datetime.now(UTC) - timedelta(seconds=queued_timeout)
+            running_cutoff = datetime.now(UTC) - timedelta(seconds=running_timeout)
+
+            async with get_db_context() as db:
+                result = await db.execute(
+                    update(Run)
+                    .where(
+                        or_(
+                            and_(Run.status == "queued", Run.created_at < queued_cutoff),
+                            and_(
+                                Run.status == "running",
+                                or_(
+                                    Run.started_at.is_(None),
+                                    Run.started_at < running_cutoff,
+                                ),
+                            ),
+                        )
+                    )
+                    .values(
+                        status="failed",
+                        error=f"Stale run timeout (queued>{queued_timeout}s / running>{running_timeout}s)",
+                        finished_at=datetime.now(UTC),
+                    )
+                    .returning(Run.id)
+                )
+                timed_out_ids = [row[0] for row in result.fetchall()]
+                await db.commit()
+
+                if timed_out_ids:
+                    logger.warning(
+                        "stale_runs_timed_out",
+                        count=len(timed_out_ids),
+                        run_ids=timed_out_ids[:20],
+                    )
+                    for run_id in timed_out_ids:
+                        try:
+                            await emit_event(
+                                run_id,
+                                "run.failed",
+                                {"error": "Stale run timeout", "run_id": run_id},
+                            )
+                        except Exception:
+                            pass
+                else:
+                    logger.debug("periodic_cleanup_sweep", cleaned=0)
+
+        except asyncio.CancelledError:
+            logger.info("periodic_run_cleanup_cancelled")
+            break
+        except Exception:
+            logger.exception("periodic_run_cleanup_error")
+
+
+def start_periodic_cleanup() -> asyncio.Task[None]:
+    """Start the periodic stale-run cleanup background task."""
+    global _cleanup_task
+    settings = get_settings()
+    _cleanup_task = asyncio.create_task(
+        _periodic_run_cleanup(
+            interval=settings.stale_run_check_interval_seconds,
+            queued_timeout=settings.stale_queued_timeout_seconds,
+            running_timeout=settings.stale_running_timeout_seconds,
+        )
+    )
+    logger.info(
+        "periodic_cleanup_started",
+        interval=settings.stale_run_check_interval_seconds,
+        queued_timeout=settings.stale_queued_timeout_seconds,
+        running_timeout=settings.stale_running_timeout_seconds,
+    )
+    return _cleanup_task
+
+
+async def stop_periodic_cleanup() -> None:
+    """Stop the periodic cleanup task."""
+    global _cleanup_task
+    if _cleanup_task is not None and not _cleanup_task.done():
+        _cleanup_task.cancel()
+        try:
+            await _cleanup_task
+        except asyncio.CancelledError:
+            pass
+        _cleanup_task = None
+        logger.info("periodic_cleanup_stopped")
