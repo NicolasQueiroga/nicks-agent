@@ -114,7 +114,9 @@ async def run_generation(
             # Check if cancellation was requested before we started
             if await is_cancellation_requested(run_id):
                 logger.info("run_cancelled_before_start", run_id=run_id)
-                await _update_run_status(db, run_id, "cancelled", error="Cancelled before start", finished=True)
+                await _update_run_status(
+                    db, run_id, "cancelled", error="Cancelled before start", finished=True
+                )
                 await emit_event(run_id, "run.cancelled", {"run_id": run_id}, 1)
                 await release_run_lock(thread_id, run_id)
                 await clear_cancellation(run_id)
