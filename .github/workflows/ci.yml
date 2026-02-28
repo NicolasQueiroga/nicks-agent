@@ -3,24 +3,8 @@ name: API CI
 on:
   push:
     branches: [main, release-please--branches--main]
-    paths:
-      - "src/**"
-      - "tests/**"
-      - "pyproject.toml"
-      - "uv.lock"
-      - "alembic/**"
-      - "alembic.ini"
-      - ".github/workflows/ci.yml"
   pull_request:
     branches: [main]
-    paths:
-      - "src/**"
-      - "tests/**"
-      - "pyproject.toml"
-      - "uv.lock"
-      - "alembic/**"
-      - "alembic.ini"
-      - ".github/workflows/ci.yml"
   workflow_call:
 
 concurrency:
@@ -168,10 +152,3 @@ jobs:
       - name: Build package
         run: uv build
 
-  all-checks:
-    name: All Checks Passed
-    runs-on: ubuntu-latest
-    needs: [build]
-    steps:
-      - name: All checks passed
-        run: echo "All API CI checks passed!"
