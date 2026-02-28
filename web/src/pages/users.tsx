@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import {
@@ -70,6 +70,13 @@ export function UsersPage() {
   })
 
   const totalPages = Math.ceil((usersCount?.count || 0) / limit)
+
+  // Reset to page 1 if current page exceeds total pages
+  useEffect(() => {
+    if (totalPages > 0 && page > totalPages) {
+      setPage(totalPages)
+    }
+  }, [totalPages, page, setPage])
 
   const createMutation = useMutation({
     mutationFn: api.users.create,

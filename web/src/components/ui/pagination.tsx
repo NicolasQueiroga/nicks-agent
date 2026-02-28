@@ -64,9 +64,8 @@ export function Pagination({
     return pages
   }
 
-  // Never hide if we're past page 1, or if we have items/pages
-  const shouldShow = page > 1 || totalPages > 1 || (totalItems !== undefined && totalItems > 0)
-  if (!shouldShow) return null
+  // Only hide if we have no pages and no items
+  if (totalPages < 1 && (totalItems === undefined || totalItems === 0)) return null
 
   return (
     <div className={cn('flex flex-wrap items-center justify-center gap-4', className)}>
