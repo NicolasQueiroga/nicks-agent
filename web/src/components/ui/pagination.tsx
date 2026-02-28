@@ -63,7 +63,9 @@ export function Pagination({
     return pages
   }
 
-  if (totalPages <= 1 && !totalItems) return null
+  // Always show pagination if we have items or more than 1 page
+  // Don't hide during loading (when totalPages might temporarily be 0)
+  if (totalPages === 0 && totalItems === 0) return null
 
   return (
     <div className={cn('flex items-center justify-between gap-4', className)}>

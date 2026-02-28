@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, keepPreviousData } from '@tanstack/react-query'
 import { MessageSquare, ChevronRight, User as UserIcon, Star, Link2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -35,6 +35,7 @@ export function ThreadsPage() {
     queryKey: ['threads', 'count', selectedUserId],
     queryFn: () => api.threads.count({ user_id: selectedUserId || undefined }),
     enabled: !!selectedUserId,
+    placeholderData: keepPreviousData,
   })
 
   // Fetch threads for selected user
@@ -42,6 +43,7 @@ export function ThreadsPage() {
     queryKey: ['threads', selectedUserId],
     queryFn: () => api.threads.list({ user_id: selectedUserId || undefined, limit: 50 }),
     enabled: !!selectedUserId,
+    placeholderData: keepPreviousData,
   })
 
   const selectedThread = threads?.find((t) => t.id === selectedThreadId) || null
@@ -52,6 +54,7 @@ export function ThreadsPage() {
     queryFn: () =>
       api.messages.list(selectedThreadId!, messagesLimit, (messagesPage - 1) * messagesLimit),
     enabled: !!selectedThreadId,
+    placeholderData: keepPreviousData,
   })
 
   // Filter users by search

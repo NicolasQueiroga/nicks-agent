@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import {
   Plus,
   MoreHorizontal,
@@ -46,11 +46,13 @@ export function UsersPage() {
   const { data: usersCount } = useQuery({
     queryKey: ['users', 'count'],
     queryFn: api.users.count,
+    placeholderData: keepPreviousData,
   })
 
   const { data: users, isLoading } = useQuery({
     queryKey: ['users', limit, offset],
     queryFn: () => api.users.list({ limit, offset }),
+    placeholderData: keepPreviousData,
   })
 
   // Fetch selected user details
@@ -313,18 +315,16 @@ export function UsersPage() {
             </div>
 
             {/* Pagination */}
-            {totalPages > 0 && (
-              <div className="border-t border-border p-4">
-                <Pagination
-                  page={page}
-                  totalPages={totalPages}
-                  totalItems={usersCount?.count}
-                  limit={limit}
-                  onPageChange={setPage}
-                  onLimitChange={setLimit}
-                />
-              </div>
-            )}
+            <div className="border-t border-border p-4">
+              <Pagination
+                page={page}
+                totalPages={totalPages}
+                totalItems={usersCount?.count ?? 0}
+                limit={limit}
+                onPageChange={setPage}
+                onLimitChange={setLimit}
+              />
+            </div>
           </CardContent>
         </Card>
 

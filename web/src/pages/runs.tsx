@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import {
   RefreshCw,
   XCircle,
@@ -69,6 +69,7 @@ export function RunsPage() {
         status: statusFilter || undefined,
         thread_id: threadFilter || undefined,
       }),
+    placeholderData: keepPreviousData,
   })
 
   const {
@@ -85,6 +86,7 @@ export function RunsPage() {
         offset,
       }),
     refetchInterval: 10000, // Auto-refresh every 10s
+    placeholderData: keepPreviousData,
   })
 
   const totalPages = Math.ceil((runsCount?.count || 0) / limit)
@@ -307,18 +309,16 @@ export function RunsPage() {
           </div>
 
           {/* Pagination */}
-          {totalPages > 0 && (
-            <div className="border-t border-border p-4">
-              <Pagination
-                page={page}
-                totalPages={totalPages}
-                totalItems={runsCount?.count}
-                limit={limit}
-                onPageChange={setPage}
-                onLimitChange={setLimit}
-              />
-            </div>
-          )}
+          <div className="border-t border-border p-4">
+            <Pagination
+              page={page}
+              totalPages={totalPages}
+              totalItems={runsCount?.count ?? 0}
+              limit={limit}
+              onPageChange={setPage}
+              onLimitChange={setLimit}
+            />
+          </div>
         </CardContent>
       </Card>
 
