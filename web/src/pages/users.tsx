@@ -322,16 +322,18 @@ export function UsersPage() {
             </div>
 
             {/* Pagination */}
-            <div className="border-t border-border p-4">
-              <Pagination
-                page={page}
-                totalPages={totalPages}
-                totalItems={usersCount?.count ?? 0}
-                limit={limit}
-                onPageChange={setPage}
-                onLimitChange={setLimit}
-              />
-            </div>
+            {(totalPages > 0 || (usersCount?.count ?? 0) > 0) && (
+              <div className="border-t border-border p-4">
+                <Pagination
+                  page={page}
+                  totalPages={totalPages}
+                  totalItems={usersCount?.count ?? 0}
+                  limit={limit}
+                  onPageChange={setPage}
+                  onLimitChange={setLimit}
+                />
+              </div>
+            )}
           </CardContent>
         </Card>
 
