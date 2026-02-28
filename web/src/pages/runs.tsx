@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState, useEffect } from 'react'
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import {
   RefreshCw,
   XCircle,
@@ -69,6 +69,7 @@ export function RunsPage() {
         status: statusFilter || undefined,
         thread_id: threadFilter || undefined,
       }),
+    placeholderData: keepPreviousData,
   })
 
   const {
@@ -85,9 +86,17 @@ export function RunsPage() {
         offset,
       }),
     refetchInterval: 10000, // Auto-refresh every 10s
+    placeholderData: keepPreviousData,
   })
 
   const totalPages = Math.ceil((runsCount?.count || 0) / limit)
+
+  // Reset to page 1 if current page exceeds total pages
+  useEffect(() => {
+    if (totalPages > 0 && page > totalPages) {
+      setPage(totalPages)
+    }
+  }, [totalPages, page, setPage])
 
   const cancelMutation = useMutation({
     mutationFn: api.runs.cancel,
@@ -307,12 +316,12 @@ export function RunsPage() {
           </div>
 
           {/* Pagination */}
-          {totalPages > 0 && (
+          {(totalPages > 0 || (runsCount?.count ?? 0) > 0) && (
             <div className="border-t border-border p-4">
               <Pagination
                 page={page}
                 totalPages={totalPages}
-                totalItems={runsCount?.count}
+                totalItems={runsCount?.count ?? 0}
                 limit={limit}
                 onPageChange={setPage}
                 onLimitChange={setLimit}

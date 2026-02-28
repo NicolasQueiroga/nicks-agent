@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import {
   Plus,
   MoreHorizontal,
@@ -46,11 +46,13 @@ export function UsersPage() {
   const { data: usersCount } = useQuery({
     queryKey: ['users', 'count'],
     queryFn: api.users.count,
+    placeholderData: keepPreviousData,
   })
 
   const { data: users, isLoading } = useQuery({
     queryKey: ['users', limit, offset],
     queryFn: () => api.users.list({ limit, offset }),
+    placeholderData: keepPreviousData,
   })
 
   // Fetch selected user details
@@ -68,6 +70,13 @@ export function UsersPage() {
   })
 
   const totalPages = Math.ceil((usersCount?.count || 0) / limit)
+
+  // Reset to page 1 if current page exceeds total pages
+  useEffect(() => {
+    if (totalPages > 0 && page > totalPages) {
+      setPage(totalPages)
+    }
+  }, [totalPages, page, setPage])
 
   const createMutation = useMutation({
     mutationFn: api.users.create,
@@ -313,12 +322,12 @@ export function UsersPage() {
             </div>
 
             {/* Pagination */}
-            {totalPages > 0 && (
+            {(totalPages > 0 || (usersCount?.count ?? 0) > 0) && (
               <div className="border-t border-border p-4">
                 <Pagination
                   page={page}
                   totalPages={totalPages}
-                  totalItems={usersCount?.count}
+                  totalItems={usersCount?.count ?? 0}
                   limit={limit}
                   onPageChange={setPage}
                   onLimitChange={setLimit}
