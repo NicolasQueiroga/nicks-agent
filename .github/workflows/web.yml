@@ -84,3 +84,11 @@ jobs:
           path: web/dist
           retention-days: 7
 
+  all-checks:
+    name: All Checks Passed
+    runs-on: ubuntu-latest
+    needs: [lint, typecheck, build]
+    steps:
+      - name: All checks passed
+        run: echo "All web CI checks passed!"
+
