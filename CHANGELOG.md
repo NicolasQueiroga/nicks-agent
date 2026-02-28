@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.4.1...v0.5.0) (2026-02-28)
+
+
+### Features
+
+* add promote/demote admin UI in users page ([#28](https://github.com/NicolasQueiroga/nicks-agent/issues/28)) ([3b2770c](https://github.com/NicolasQueiroga/nicks-agent/commit/3b2770c3607080bb11273c04b2d077f766b0ef18))
+
 ## [0.4.1](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.4.0...v0.4.1) (2026-02-28)
 
 
