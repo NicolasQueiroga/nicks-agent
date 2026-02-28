@@ -19,7 +19,6 @@ jobs:
         with:
           token: ${{ secrets.RELEASE_PAT }}
           release-type: python
-          package-name: nicks-api
 
       # If a release was created, build and push Docker image
       - uses: actions/checkout@v4
