@@ -22,16 +22,17 @@ export function Pagination({
   className,
 }: PaginationProps) {
   const canGoPrev = page > 1
-  const canGoNext = page < totalPages
+  const canGoNext = page < totalPages && totalPages > 1
 
   // Generate page numbers to show
   const getPageNumbers = () => {
     const pages: (number | 'ellipsis')[] = []
     const showPages = 5 // Max pages to show
+    const maxPage = Math.max(totalPages, 1)
 
-    if (totalPages <= showPages + 2) {
+    if (maxPage <= showPages + 2) {
       // Show all pages
-      for (let i = 1; i <= totalPages; i++) {
+      for (let i = 1; i <= maxPage; i++) {
         pages.push(i)
       }
     } else {
@@ -44,40 +45,38 @@ export function Pagination({
 
       // Show pages around current
       const start = Math.max(2, page - 1)
-      const end = Math.min(totalPages - 1, page + 1)
+      const end = Math.min(maxPage - 1, page + 1)
 
       for (let i = start; i <= end; i++) {
         pages.push(i)
       }
 
-      if (page < totalPages - 2) {
+      if (page < maxPage - 2) {
         pages.push('ellipsis')
       }
 
       // Always show last page
-      if (totalPages > 1) {
-        pages.push(totalPages)
+      if (maxPage > 1) {
+        pages.push(maxPage)
       }
     }
 
     return pages
   }
 
-  // Always show pagination if we have items or more than 1 page
-  // Don't hide during loading (when totalPages might temporarily be 0)
-  if (totalPages === 0 && totalItems === 0) return null
+  // Never hide if we're past page 1, or if we have items/pages
+  const shouldShow = page > 1 || totalPages > 1 || (totalItems !== undefined && totalItems > 0)
+  if (!shouldShow) return null
 
   return (
-    <div className={cn('flex items-center justify-between gap-4', className)}>
+    <div className={cn('flex flex-wrap items-center justify-center gap-4', className)}>
       {/* Items info */}
-      <div className="text-sm text-muted-foreground">
-        {totalItems !== undefined && (
-          <span>
-            Showing {Math.min((page - 1) * limit + 1, totalItems)}-
-            {Math.min(page * limit, totalItems)} of {totalItems}
-          </span>
-        )}
-      </div>
+      {totalItems !== undefined && totalItems > 0 && (
+        <div className="text-sm text-muted-foreground">
+          Showing {Math.min((page - 1) * limit + 1, totalItems)}-
+          {Math.min(page * limit, totalItems)} of {totalItems}
+        </div>
+      )}
 
       {/* Page controls */}
       <div className="flex items-center gap-1">
