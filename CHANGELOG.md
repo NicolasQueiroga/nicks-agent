@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.4.0...v0.4.1) (2026-02-28)
+
+
+### Bug Fixes
+
+* **web:** pagination ([#23](https://github.com/NicolasQueiroga/nicks-agent/issues/23)) ([5fc3680](https://github.com/NicolasQueiroga/nicks-agent/commit/5fc3680a03a3cda4d5d01662f29f69301fb17cf1))
+
 ## [0.4.0](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.3.0...v0.4.0) (2026-02-27)
 
 
