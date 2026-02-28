@@ -91,4 +91,5 @@ jobs:
     steps:
       - name: All checks passed
         run: echo "All web CI checks passed!"
+        working-directory: .
 
