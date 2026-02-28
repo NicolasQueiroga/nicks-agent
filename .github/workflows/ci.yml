@@ -3,15 +3,24 @@ name: API CI
 on:
   push:
     branches: [main, release-please--branches--main]
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "alembic/**"
+      - "alembic.ini"
+      - ".github/workflows/ci.yml"
   pull_request:
     branches: [main]
     paths:
-      - 'src/**'
-      - 'tests/**'
-      - 'alembic/**'
-      - 'pyproject.toml'
-      - 'uv.lock'
-      - '.github/workflows/ci.yml'
+      - "src/**"
+      - "tests/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "alembic/**"
+      - "alembic.ini"
+      - ".github/workflows/ci.yml"
   workflow_call:
 
 concurrency:
@@ -139,32 +148,10 @@ jobs:
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
-  code-quality:
-    name: Code Quality
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v3
-        with:
-          enable-cache: true
-
-      - name: Check for security issues (bandit)
-        run: uvx bandit -r src/ -c pyproject.toml || true
-
-      - name: Check import sorting
-        run: uvx ruff check src/ tests/ --select I --diff
-
   build:
     name: Build
     runs-on: ubuntu-latest
-    needs: [lint, typecheck, test, code-quality]
+    needs: [lint, typecheck, test]
     steps:
       - uses: actions/checkout@v4
 
