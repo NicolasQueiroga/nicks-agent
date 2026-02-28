@@ -2,11 +2,13 @@ name: PR Title Check
 
 on:
   pull_request_target:
-    types:
-      - opened
-      - reopened
-      - edited
-      - synchronize
+    types: [opened, reopened, edited, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: write
+  statuses: write
 
 jobs:
   validate:
@@ -18,9 +20,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          # Require scope to be provided
           requireScope: false
-          # Configure valid types (conventional commits)
           types: |
             feat
             fix
@@ -33,17 +33,16 @@ jobs:
             ci
             chore
             revert
-          # Ensure subject doesn't end with period
           subjectPattern: ^[A-Z]?.+[^.]$
           subjectPatternError: |
             The PR title "{title}" doesn't follow Conventional Commits.
-            
+
             Expected format: <type>: <description>
-            
+
             Examples:
               feat: add user authentication
               fix: resolve login bug
               docs: update README
               ci: improve workflow caching
-            
+
             Valid types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert

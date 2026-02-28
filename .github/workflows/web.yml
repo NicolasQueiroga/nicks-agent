@@ -3,14 +3,8 @@ name: Web CI
 on:
   push:
     branches: [main]
-    paths:
-      - "web/**"
-      - ".github/workflows/web.yml"
   pull_request:
     branches: [main]
-    paths:
-      - "web/**"
-      - ".github/workflows/web.yml"
   workflow_call:
 
 concurrency:
@@ -91,10 +85,11 @@ jobs:
           retention-days: 7
 
   all-checks:
-    name: Web Checks Passed
+    name: All Checks Passed
     runs-on: ubuntu-latest
-    needs: [build]
+    needs: [lint, typecheck, build]
     steps:
-      - name: All web checks passed
+      - name: All checks passed
         run: echo "All web CI checks passed!"
         working-directory: .
+
