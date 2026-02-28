@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, keepPreviousData } from '@tanstack/react-query'
 import { MessageSquare, ChevronRight, User as UserIcon, Star, Link2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -35,6 +35,7 @@ export function ThreadsPage() {
     queryKey: ['threads', 'count', selectedUserId],
     queryFn: () => api.threads.count({ user_id: selectedUserId || undefined }),
     enabled: !!selectedUserId,
+    placeholderData: keepPreviousData,
   })
 
   // Fetch threads for selected user
@@ -42,6 +43,7 @@ export function ThreadsPage() {
     queryKey: ['threads', selectedUserId],
     queryFn: () => api.threads.list({ user_id: selectedUserId || undefined, limit: 50 }),
     enabled: !!selectedUserId,
+    placeholderData: keepPreviousData,
   })
 
   const selectedThread = threads?.find((t) => t.id === selectedThreadId) || null
@@ -52,7 +54,19 @@ export function ThreadsPage() {
     queryFn: () =>
       api.messages.list(selectedThreadId!, messagesLimit, (messagesPage - 1) * messagesLimit),
     enabled: !!selectedThreadId,
+    placeholderData: keepPreviousData,
   })
+
+  // Reset to page 1 if we're on an invalid page (no messages but page > 1)
+  useEffect(() => {
+    if (messages && messages.length === 0 && messagesPage > 1 && !messagesLoading) {
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev)
+        next.delete('mpage')
+        return next
+      })
+    }
+  }, [messages, messagesPage, messagesLoading, setSearchParams])
 
   // Filter users by search
   const filteredUsers = users?.filter(
@@ -294,11 +308,17 @@ export function ThreadsPage() {
                 </div>
 
                 {/* Messages Pagination */}
-                {messages && messages.length >= messagesLimit && (
+                {messages && messages.length > 0 && (
                   <div className="border-t border-border pt-4">
                     <Pagination
                       page={messagesPage}
-                      totalPages={10} // We don't have a count endpoint for messages
+                      // If we got a full page, assume there's at least one more page
+                      // If we got fewer, we're on the last page
+                      totalPages={
+                        messages.length >= messagesLimit
+                          ? messagesPage + 1
+                          : Math.max(messagesPage, 1)
+                      }
                       limit={messagesLimit}
                       onPageChange={(p) => setUrlParam('mpage', p === 1 ? null : String(p))}
                     />
