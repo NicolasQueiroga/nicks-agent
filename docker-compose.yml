@@ -95,6 +95,29 @@ services:
     profiles:
       - worker
 
+  # Celery beat scheduler (optional - use `docker compose --profile beat up`)
+  beat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nicks-api-beat
+    command: celery -A app.worker.celery_app beat --loglevel=info
+    environment:
+      - ENV=development
+      - LOG_LEVEL=INFO
+      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@postgres:5432/nicks_api
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    profiles:
+      - beat
+
 volumes:
   postgres_data:
   redis_data:

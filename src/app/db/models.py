@@ -265,6 +265,13 @@ class Run(Base):
         nullable=True,
     )
 
+    # Soft delete
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        index=True,
+    )
+
     # Relationships
     thread: Mapped["Thread"] = relationship("Thread", back_populates="runs")
     events: Mapped[list["RunEvent"]] = relationship(

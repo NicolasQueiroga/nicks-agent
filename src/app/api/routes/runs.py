@@ -14,10 +14,10 @@ from app.core.config import settings
 from app.core.json import json_dumps
 from app.core.logging import get_logger
 from app.core.security import is_admin_key
-from app.db.models import Message, Run
+from app.db.models import Message, Run, RunEvent
 from app.schemas import RunResponse
 from app.services.chat_runner import start_generation_task
-from app.services.redis_events import stream_events
+from app.services.redis_events import get_events_from_db, stream_events, stream_exists
 from app.services.run_lock import request_cancellation
 
 logger = get_logger(__name__)
@@ -46,7 +46,12 @@ async def _verify_run_access(
     Raises:
         HTTPException: If run not found or unauthorized
     """
-    result = await db.execute(select(Run).options(joinedload(Run.thread)).where(Run.id == run_id))
+    result = await db.execute(
+        select(Run)
+        .options(joinedload(Run.thread))
+        .where(Run.id == run_id)
+        .where(Run.deleted_at.is_(None))
+    )
     run = result.scalar_one_or_none()
 
     if run is None:
@@ -109,7 +114,7 @@ async def count_runs(
 
     from app.db.models import Thread
 
-    query = select(func.count(Run.id))
+    query = select(func.count(Run.id)).where(Run.deleted_at.is_(None))
 
     if status:
         query = query.where(Run.status == status)
@@ -164,7 +169,12 @@ async def list_runs(
     limit = min(limit, 100)
 
     # Build query
-    query = select(Run).options(joinedload(Run.thread)).order_by(Run.created_at.desc())
+    query = (
+        select(Run)
+        .options(joinedload(Run.thread))
+        .where(Run.deleted_at.is_(None))
+        .order_by(Run.created_at.desc())
+    )
 
     # Apply filters
     if status:
@@ -421,8 +431,40 @@ async def stream_run_events(
     logger.info("sse_stream_started", run_id=run_id, last_id=last_id)
 
     async def event_generator():
-        """Generate SSE events from Redis stream."""
+        """Generate SSE events from Redis stream with DB fallback."""
         try:
+            # If Redis stream is missing, fall back to DB replay
+            if not await stream_exists(run_id):
+                logger.info("sse_stream_fallback_db", run_id=run_id)
+
+                # Parse last_id to extract sequence number for DB replay
+                last_seq = 0
+                if last_id and last_id.startswith("db-"):
+                    try:
+                        db_event_id = int(last_id.replace("db-", ""))
+                        result = await db.execute(
+                            select(RunEvent.seq).where(
+                                RunEvent.id == db_event_id, RunEvent.run_id == run_id
+                            )
+                        )
+                        last_seq = result.scalar() or 0
+                    except Exception:
+                        last_seq = 0
+
+                db_events = await get_events_from_db(db, run_id, after_seq=last_seq)
+                for event in db_events:
+                    event_type = event.get("type", "message")
+                    event_data = json_dumps(event.get("data", {}))
+                    entry_id = event.get("id", "db-0")
+                    yield f"id: {entry_id}\n"
+                    yield f"event: {event_type}\n"
+                    yield f"data: {event_data}\n\n"
+
+                    if await request.is_disconnected():
+                        logger.info("sse_client_disconnected", run_id=run_id)
+                        return
+
+            # Stream from Redis for real-time events
             async for entry_id, event in stream_events(
                 run_id,
                 last_id=last_id,

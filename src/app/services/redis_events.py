@@ -1,9 +1,12 @@
-"""Redis Streams for SSE event coordination."""
+"""Redis Streams for SSE event coordination with DB fallback."""
 
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.json import json_dumps, json_loads
@@ -203,3 +206,58 @@ async def delete_stream(run_id: str) -> None:
     stream_key = _run_stream_key(run_id)
     await redis.delete(stream_key)
     logger.debug("event_stream_deleted", run_id=run_id)
+
+
+async def get_events_from_db(
+    db: AsyncSession,
+    run_id: str,
+    after_seq: int = 0,
+) -> list[dict[str, Any]]:
+    """
+    Get events from the database for replay.
+
+    Used when Redis stream is expired/unavailable.
+
+    Args:
+        db: Database session
+        run_id: The run identifier
+        after_seq: Only return events with seq > this value
+
+    Returns:
+        List of events with id, type, data, seq, timestamp
+    """
+    from app.db.models import RunEvent
+
+    result = await db.execute(
+        select(RunEvent)
+        .where(RunEvent.run_id == run_id)
+        .where(RunEvent.seq > after_seq)
+        .order_by(RunEvent.seq)
+    )
+    events = result.scalars().all()
+
+    return [
+        {
+            "id": f"db-{event.id}",
+            "type": event.type,
+            "data": event.data or {},
+            "seq": event.seq,
+            "timestamp": event.created_at.isoformat() if event.created_at else None,
+        }
+        for event in events
+    ]
+
+
+async def stream_exists(run_id: str) -> bool:
+    """
+    Check if a Redis stream exists for a run.
+
+    Args:
+        run_id: The run identifier
+
+    Returns:
+        True if the stream exists
+    """
+    redis = await get_redis()
+    stream_key = _run_stream_key(run_id)
+    return await redis.exists(stream_key) > 0
