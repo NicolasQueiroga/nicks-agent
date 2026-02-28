@@ -3,11 +3,14 @@ name: Web CI
 on:
   push:
     branches: [main]
+    paths:
+      - "web/**"
+      - ".github/workflows/web.yml"
   pull_request:
     branches: [main]
     paths:
-      - 'web/**'
-      - '.github/workflows/web.yml'
+      - "web/**"
+      - ".github/workflows/web.yml"
   workflow_call:
 
 concurrency:
