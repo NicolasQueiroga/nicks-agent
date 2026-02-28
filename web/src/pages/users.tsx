@@ -18,6 +18,8 @@ import {
   ExternalLink,
   Ban,
   CheckCircle,
+  Shield,
+  ShieldOff,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -36,6 +38,8 @@ export function UsersPage() {
   const [newUserKey, setNewUserKey] = useState<string | null>(null)
   const [confirmRegenerate, setConfirmRegenerate] = useState<User | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<User | null>(null)
+  const [confirmPromote, setConfirmPromote] = useState<User | null>(null)
+  const [confirmDemote, setConfirmDemote] = useState<User | null>(null)
   const queryClient = useQueryClient()
 
   const { page, limit, offset, setPage, setLimit } = usePagination({ defaultLimit: 20 })
@@ -107,6 +111,24 @@ export function UsersPage() {
   const deactivateMutation = useMutation({
     mutationFn: api.users.deactivate,
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['users'] })
+      queryClient.invalidateQueries({ queryKey: ['user', selectedUserId] })
+    },
+  })
+
+  const promoteMutation = useMutation({
+    mutationFn: api.users.promote,
+    onSuccess: () => {
+      setConfirmPromote(null)
+      queryClient.invalidateQueries({ queryKey: ['users'] })
+      queryClient.invalidateQueries({ queryKey: ['user', selectedUserId] })
+    },
+  })
+
+  const demoteMutation = useMutation({
+    mutationFn: api.users.demote,
+    onSuccess: () => {
+      setConfirmDemote(null)
       queryClient.invalidateQueries({ queryKey: ['users'] })
       queryClient.invalidateQueries({ queryKey: ['user', selectedUserId] })
     },
@@ -272,9 +294,16 @@ export function UsersPage() {
                           <p className="text-sm">{user.email || user.phone_number || '-'}</p>
                         </td>
                         <td className="px-6 py-4">
-                          <Badge variant={user.is_active ? 'success' : 'secondary'}>
-                            {user.is_active ? 'Active' : 'Inactive'}
-                          </Badge>
+                          <div className="flex flex-wrap gap-1">
+                            <Badge variant={user.is_active ? 'success' : 'secondary'}>
+                              {user.is_active ? 'Active' : 'Inactive'}
+                            </Badge>
+                            {user.is_admin && (
+                              <Badge variant="default" className="bg-purple-600">
+                                Admin
+                              </Badge>
+                            )}
+                          </div>
                         </td>
                         <td className="px-6 py-4 text-sm text-muted-foreground">
                           {new Date(user.created_at).toLocaleDateString()}
@@ -346,9 +375,16 @@ export function UsersPage() {
                   <CardTitle className="text-xl">
                     {selectedUser.display_name || 'Unnamed User'}
                   </CardTitle>
-                  <Badge variant={selectedUser.is_active ? 'success' : 'secondary'}>
-                    {selectedUser.is_active ? 'Active' : 'Inactive'}
-                  </Badge>
+                  <div className="flex flex-wrap gap-1">
+                    <Badge variant={selectedUser.is_active ? 'success' : 'secondary'}>
+                      {selectedUser.is_active ? 'Active' : 'Inactive'}
+                    </Badge>
+                    {selectedUser.is_admin && (
+                      <Badge variant="default" className="bg-purple-600">
+                        Admin
+                      </Badge>
+                    )}
+                  </div>
                 </div>
                 <Button variant="ghost" size="icon" onClick={() => selectUser(null)}>
                   <X className="h-4 w-4" />
@@ -480,6 +516,25 @@ export function UsersPage() {
                     {activateMutation.isPending ? 'Activating...' : 'Activate User'}
                   </Button>
                 )}
+                {selectedUser.is_admin ? (
+                  <Button
+                    variant="outline"
+                    className="w-full justify-start text-amber-500 hover:text-amber-600"
+                    onClick={() => setConfirmDemote(selectedUser)}
+                  >
+                    <ShieldOff className="mr-2 h-4 w-4" />
+                    Remove Admin
+                  </Button>
+                ) : (
+                  <Button
+                    variant="outline"
+                    className="w-full justify-start text-purple-500 hover:text-purple-600"
+                    onClick={() => setConfirmPromote(selectedUser)}
+                  >
+                    <Shield className="mr-2 h-4 w-4" />
+                    Make Admin
+                  </Button>
+                )}
                 <Button
                   variant="outline"
                   className="w-full justify-start"
@@ -526,6 +581,29 @@ export function UsersPage() {
           // TODO: Implement delete
           setConfirmDelete(null)
         }}
+      />
+
+      {/* Promote to Admin Confirmation */}
+      <ConfirmDialog
+        open={!!confirmPromote}
+        onOpenChange={(open) => !open && setConfirmPromote(null)}
+        title="Promote to Admin?"
+        description={`This will give "${confirmPromote?.display_name || confirmPromote?.email || 'this user'}" full admin access. They will be able to manage all users, view all data, and modify system settings.`}
+        confirmText="Make Admin"
+        onConfirm={() => confirmPromote && promoteMutation.mutate(confirmPromote.id)}
+        loading={promoteMutation.isPending}
+      />
+
+      {/* Demote from Admin Confirmation */}
+      <ConfirmDialog
+        open={!!confirmDemote}
+        onOpenChange={(open) => !open && setConfirmDemote(null)}
+        title="Remove Admin Access?"
+        description={`This will remove admin privileges from "${confirmDemote?.display_name || confirmDemote?.email || 'this user'}". They will no longer be able to manage other users or access admin features.`}
+        confirmText="Remove Admin"
+        variant="destructive"
+        onConfirm={() => confirmDemote && demoteMutation.mutate(confirmDemote.id)}
+        loading={demoteMutation.isPending}
       />
     </div>
   )
