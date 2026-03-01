@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import {
@@ -6,20 +6,18 @@ import {
   MoreHorizontal,
   Copy,
   Key,
-  Trash2,
   Eye,
   Mail,
   Phone,
   Calendar,
-  Clock,
   Globe,
-  Hash,
-  X,
-  ExternalLink,
   Ban,
   CheckCircle,
-  Shield,
-  ShieldOff,
+  MessageSquare,
+  ChevronRight,
+  ArrowLeft,
+  Link2,
+  Users,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -28,9 +26,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/dialog'
 import { Dropdown, DropdownItem, DropdownSeparator } from '@/components/ui/dropdown'
 import { Pagination } from '@/components/ui/pagination'
+import { ChatMessage } from '@/components/chat-message'
 import { usePagination } from '@/hooks/usePagination'
 import { api } from '@/api/client'
-import type { User } from '@/types/api'
+import type { User, Thread, Run } from '@/types/api'
 
 export function UsersPage() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -40,48 +39,96 @@ export function UsersPage() {
   const [confirmDelete, setConfirmDelete] = useState<User | null>(null)
   const [confirmPromote, setConfirmPromote] = useState<User | null>(null)
   const [confirmDemote, setConfirmDemote] = useState<User | null>(null)
+  const [highlightMessageId, setHighlightMessageId] = useState<string | null>(null)
+  const messageRefs = useRef<Map<string, HTMLDivElement>>(new Map())
   const queryClient = useQueryClient()
 
   const { page, limit, offset, setPage, setLimit } = usePagination({ defaultLimit: 20 })
 
-  // Selected user from URL
+  // URL state
   const selectedUserId = searchParams.get('user')
+  const selectedThreadId = searchParams.get('thread')
+  const highlightMessage = searchParams.get('message')
 
+  // Fetch users
   const { data: usersCount } = useQuery({
     queryKey: ['users', 'count'],
     queryFn: api.users.count,
     placeholderData: keepPreviousData,
   })
 
-  const { data: users, isLoading } = useQuery({
+  const { data: users, isLoading: usersLoading } = useQuery({
     queryKey: ['users', limit, offset],
     queryFn: () => api.users.list({ limit, offset }),
     placeholderData: keepPreviousData,
   })
 
-  // Fetch selected user details
+  // Fetch selected user
   const { data: selectedUser } = useQuery({
     queryKey: ['user', selectedUserId],
     queryFn: () => api.users.get(selectedUserId!),
     enabled: !!selectedUserId,
   })
 
-  // Fetch threads count for selected user
-  const { data: userThreadsCount } = useQuery({
-    queryKey: ['threads', 'count', selectedUserId],
-    queryFn: () => api.threads.count({ user_id: selectedUserId! }),
+  // Fetch threads for selected user
+  const { data: userThreads, isLoading: threadsLoading } = useQuery({
+    queryKey: ['threads', 'user', selectedUserId],
+    queryFn: () => api.threads.list({ user_id: selectedUserId!, limit: 50 }),
     enabled: !!selectedUserId,
   })
 
+  // Fetch messages for selected thread
+  const { data: threadMessages, isLoading: messagesLoading } = useQuery({
+    queryKey: ['messages', selectedThreadId],
+    queryFn: () => api.messages.list(selectedThreadId!, 100, 0),
+    enabled: !!selectedThreadId,
+  })
+
+  // Fetch runs for selected thread (to map to messages)
+  const { data: threadRuns } = useQuery({
+    queryKey: ['runs', 'thread', selectedThreadId],
+    queryFn: () => api.runs.list({ thread_id: selectedThreadId!, limit: 100 }),
+    enabled: !!selectedThreadId,
+  })
+
+  // Map messages to their runs
+  const messageRunMap = new Map<string, Run>()
+  if (threadRuns && threadMessages) {
+    threadRuns.forEach((run) => {
+      const triggerId = run.metadata?.trigger_message_id as string | undefined
+      if (triggerId) {
+        // Find the assistant message that follows this user message
+        const triggerIndex = threadMessages.findIndex((m) => m.id === triggerId)
+        if (triggerIndex !== -1 && triggerIndex + 1 < threadMessages.length) {
+          const nextMessage = threadMessages[triggerIndex + 1]
+          if (nextMessage.role === 'assistant') {
+            messageRunMap.set(nextMessage.id, run)
+          }
+        }
+      }
+    })
+  }
+
   const totalPages = Math.ceil((usersCount?.count || 0) / limit)
 
-  // Reset to page 1 if current page exceeds total pages
+  // Handle URL-based message highlighting
   useEffect(() => {
-    if (totalPages > 0 && page > totalPages) {
-      setPage(totalPages)
+    if (highlightMessage && threadMessages) {
+      setHighlightMessageId(highlightMessage)
+      const timer = setTimeout(() => {
+        setHighlightMessageId(null)
+        // Remove from URL
+        setSearchParams((prev) => {
+          const next = new URLSearchParams(prev)
+          next.delete('message')
+          return next
+        })
+      }, 2000)
+      return () => clearTimeout(timer)
     }
-  }, [totalPages, page, setPage])
+  }, [highlightMessage, threadMessages, setSearchParams])
 
+  // Mutations
   const createMutation = useMutation({
     mutationFn: api.users.create,
     onSuccess: (data) => {
@@ -134,6 +181,7 @@ export function UsersPage() {
     },
   })
 
+  // Handlers
   const handleCreateUser = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const formData = new FormData(e.currentTarget)
@@ -153,37 +201,116 @@ export function UsersPage() {
       const next = new URLSearchParams(prev)
       if (user) {
         next.set('user', user.id)
+        next.delete('thread')
+        next.delete('message')
       } else {
         next.delete('user')
+        next.delete('thread')
+        next.delete('message')
       }
       return next
     })
   }
 
-  const copyUserLink = (user: User) => {
+  const selectThread = (thread: Thread | null) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      if (thread) {
+        next.set('thread', thread.id)
+        next.delete('message')
+      } else {
+        next.delete('thread')
+        next.delete('message')
+      }
+      return next
+    })
+  }
+
+  const copyLink = (params: Record<string, string>) => {
     const url = new URL(window.location.href)
-    url.searchParams.set('user', user.id)
+    Object.entries(params).forEach(([key, value]) => {
+      url.searchParams.set(key, value)
+    })
     navigator.clipboard.writeText(url.toString())
   }
 
+  // Get selected thread
+  const selectedThread = userThreads?.find((t) => t.id === selectedThreadId)
+
+  // Build breadcrumb
+  const breadcrumb: { label: string; onClick?: () => void }[] = [
+    { label: 'Users', onClick: () => selectUser(null) },
+  ]
+  if (selectedUser) {
+    breadcrumb.push({
+      label: selectedUser.display_name || selectedUser.email || 'User',
+      onClick: () => selectThread(null),
+    })
+  }
+  if (selectedThread) {
+    breadcrumb.push({
+      label: selectedThread.title || 'Main Thread',
+    })
+  }
+
   return (
-    <div className="space-y-8">
-      <div className="flex items-center justify-between">
+    <div className="h-full flex flex-col">
+      {/* Header */}
+      <div className="flex items-center justify-between mb-6">
         <div>
-          <h1 className="text-3xl font-bold">Users</h1>
+          {/* Breadcrumb */}
+          <div className="flex items-center gap-2 text-sm text-muted-foreground mb-1">
+            {breadcrumb.map((crumb, index) => (
+              <div key={index} className="flex items-center gap-2">
+                {index > 0 && <ChevronRight className="h-4 w-4" />}
+                {crumb.onClick ? (
+                  <button
+                    onClick={crumb.onClick}
+                    className="hover:text-foreground transition-colors"
+                  >
+                    {crumb.label}
+                  </button>
+                ) : (
+                  <span className="text-foreground">{crumb.label}</span>
+                )}
+              </div>
+            ))}
+          </div>
+          <h1 className="text-3xl font-bold flex items-center gap-2">
+            <Users className="h-8 w-8" />
+            {selectedThread
+              ? selectedThread.title || 'Main Thread'
+              : selectedUser
+              ? selectedUser.display_name || 'User'
+              : 'Users'}
+          </h1>
           <p className="text-muted-foreground">
-            Manage users and their API keys ({usersCount?.count || 0} total)
+            {selectedThread
+              ? `${threadMessages?.length || 0} messages`
+              : selectedUser
+              ? `${userThreads?.length || 0} threads`
+              : `${usersCount?.count || 0} users`}
           </p>
         </div>
-        <Button onClick={() => setShowCreateForm(true)}>
-          <Plus className="mr-2 h-4 w-4" />
-          Create User
-        </Button>
+        <div className="flex items-center gap-2">
+          {selectedUserId && (
+            <Button variant="outline" size="sm" onClick={() => selectUser(null)}>
+              <ArrowLeft className="h-4 w-4 mr-2" />
+              Back
+            </Button>
+          )}
+          {!selectedUserId && (
+            <Button onClick={() => setShowCreateForm(true)}>
+              <Plus className="mr-2 h-4 w-4" />
+              Create User
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* New API Key Display */}
       {newUserKey && (
-        <Card className="border-green-500/50 bg-green-500/10">
+        <Card className="border-green-500/50 bg-green-500/10 mb-6">
           <CardContent className="pt-6">
             <div className="flex items-center justify-between gap-4">
               <div className="min-w-0 flex-1">
@@ -211,7 +338,7 @@ export function UsersPage() {
 
       {/* Create User Form */}
       {showCreateForm && (
-        <Card>
+        <Card className="mb-6">
           <CardHeader>
             <CardTitle>Create New User</CardTitle>
           </CardHeader>
@@ -235,13 +362,14 @@ export function UsersPage() {
         </Card>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* Users Table */}
-        <Card className={selectedUser ? 'lg:col-span-2' : 'lg:col-span-3'}>
-          <CardContent className="p-0">
-            <div className="overflow-x-auto">
+      {/* Main Content */}
+      <div className="flex-1 overflow-hidden">
+        {/* Level 1: User List */}
+        {!selectedUserId && (
+          <Card className="h-full">
+            <CardContent className="p-0 h-full overflow-auto">
               <table className="w-full">
-                <thead>
+                <thead className="sticky top-0 bg-card z-10">
                   <tr className="border-b border-border">
                     <th className="px-6 py-3 text-left text-sm font-medium text-muted-foreground">
                       User
@@ -261,7 +389,7 @@ export function UsersPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {isLoading ? (
+                  {usersLoading ? (
                     <tr>
                       <td colSpan={5} className="px-6 py-8 text-center text-muted-foreground">
                         Loading users...
@@ -278,9 +406,7 @@ export function UsersPage() {
                       <tr
                         key={user.id}
                         onClick={() => selectUser(user)}
-                        className={`border-b border-border cursor-pointer transition-colors hover:bg-muted/50 ${
-                          selectedUserId === user.id ? 'bg-muted/50' : ''
-                        }`}
+                        className="border-b border-border cursor-pointer transition-colors hover:bg-muted/50"
                       >
                         <td className="px-6 py-4">
                           <div>
@@ -318,28 +444,20 @@ export function UsersPage() {
                           >
                             <DropdownItem onClick={() => selectUser(user)}>
                               <Eye className="mr-2 h-4 w-4" />
-                              View Details
+                              View Threads
                             </DropdownItem>
                             <DropdownItem onClick={() => copyToClipboard(user.id)}>
                               <Copy className="mr-2 h-4 w-4" />
                               Copy ID
                             </DropdownItem>
-                            <DropdownItem onClick={() => copyUserLink(user)}>
-                              <ExternalLink className="mr-2 h-4 w-4" />
+                            <DropdownItem onClick={() => copyLink({ user: user.id })}>
+                              <Link2 className="mr-2 h-4 w-4" />
                               Copy Link
                             </DropdownItem>
                             <DropdownSeparator />
                             <DropdownItem onClick={() => setConfirmRegenerate(user)}>
                               <Key className="mr-2 h-4 w-4" />
                               Regenerate Key
-                            </DropdownItem>
-                            <DropdownSeparator />
-                            <DropdownItem
-                              variant="destructive"
-                              onClick={() => setConfirmDelete(user)}
-                            >
-                              <Trash2 className="mr-2 h-4 w-4" />
-                              Delete User
                             </DropdownItem>
                           </Dropdown>
                         </td>
@@ -348,258 +466,281 @@ export function UsersPage() {
                   )}
                 </tbody>
               </table>
-            </div>
+              {totalPages > 1 && (
+                <div className="border-t border-border p-4">
+                  <Pagination
+                    page={page}
+                    totalPages={totalPages}
+                    totalItems={usersCount?.count ?? 0}
+                    limit={limit}
+                    onPageChange={setPage}
+                    onLimitChange={setLimit}
+                  />
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
 
-            {/* Pagination */}
-            {(totalPages > 0 || (usersCount?.count ?? 0) > 0) && (
-              <div className="border-t border-border p-4">
-                <Pagination
-                  page={page}
-                  totalPages={totalPages}
-                  totalItems={usersCount?.count ?? 0}
-                  limit={limit}
-                  onPageChange={setPage}
-                  onLimitChange={setLimit}
-                />
-              </div>
-            )}
-          </CardContent>
-        </Card>
+        {/* Level 2: User's Threads */}
+        {selectedUserId && !selectedThreadId && (
+          <div className="grid gap-6 lg:grid-cols-3 h-full">
+            {/* Threads List */}
+            <Card className="lg:col-span-2 h-full overflow-hidden">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <MessageSquare className="h-5 w-5" />
+                  Threads
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-0 overflow-auto" style={{ maxHeight: 'calc(100% - 80px)' }}>
+                {threadsLoading ? (
+                  <div className="px-6 py-8 text-center text-muted-foreground">
+                    Loading threads...
+                  </div>
+                ) : userThreads?.length === 0 ? (
+                  <div className="px-6 py-8 text-center text-muted-foreground">
+                    No threads found for this user.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-border">
+                    {userThreads?.map((thread) => (
+                      <button
+                        key={thread.id}
+                        onClick={() => selectThread(thread)}
+                        className="w-full px-6 py-4 text-left hover:bg-muted/50 transition-colors flex items-center justify-between group"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <p className="font-medium">
+                              {thread.title || 'Main Thread'}
+                            </p>
+                            {thread.is_main && (
+                              <Badge variant="outline" className="text-xs">
+                                Main
+                              </Badge>
+                            )}
+                          </div>
+                          <p className="text-sm text-muted-foreground">
+                            Updated {new Date(thread.updated_at).toLocaleDateString()}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="opacity-0 group-hover:opacity-100"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              copyLink({ user: selectedUserId, thread: thread.id })
+                            }}
+                          >
+                            <Link2 className="h-4 w-4" />
+                          </Button>
+                          <ChevronRight className="h-4 w-4 text-muted-foreground" />
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
 
-        {/* User Details Panel */}
-        {selectedUser && (
-          <Card className="lg:col-span-1 h-fit">
-            <CardHeader className="pb-4">
-              <div className="flex items-start justify-between">
-                <div className="space-y-1">
-                  <CardTitle className="text-xl">
-                    {selectedUser.display_name || 'Unnamed User'}
-                  </CardTitle>
-                  <div className="flex flex-wrap gap-1">
-                    <Badge variant={selectedUser.is_active ? 'success' : 'secondary'}>
-                      {selectedUser.is_active ? 'Active' : 'Inactive'}
-                    </Badge>
-                    {selectedUser.is_admin && (
-                      <Badge variant="default" className="bg-purple-600">
-                        Admin
+            {/* User Info Panel */}
+            <Card className="h-fit">
+              <CardHeader>
+                <div className="flex items-start justify-between">
+                  <div className="space-y-1">
+                    <CardTitle className="text-xl">
+                      {selectedUser?.display_name || 'Unnamed User'}
+                    </CardTitle>
+                    <div className="flex flex-wrap gap-1">
+                      <Badge variant={selectedUser?.is_active ? 'success' : 'secondary'}>
+                        {selectedUser?.is_active ? 'Active' : 'Inactive'}
                       </Badge>
-                    )}
+                      {selectedUser?.is_admin && (
+                        <Badge variant="default" className="bg-purple-600">
+                          Admin
+                        </Badge>
+                      )}
+                    </div>
                   </div>
                 </div>
-                <Button variant="ghost" size="icon" onClick={() => selectUser(null)}>
-                  <X className="h-4 w-4" />
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {selectedUser?.email && (
+                  <div className="flex items-center gap-3 text-sm">
+                    <Mail className="h-4 w-4 text-muted-foreground" />
+                    <span>{selectedUser.email}</span>
+                  </div>
+                )}
+                {selectedUser?.phone_number && (
+                  <div className="flex items-center gap-3 text-sm">
+                    <Phone className="h-4 w-4 text-muted-foreground" />
+                    <span>{selectedUser.phone_number}</span>
+                  </div>
+                )}
+                <div className="flex items-center gap-3 text-sm">
+                  <Globe className="h-4 w-4 text-muted-foreground" />
+                  <span>{selectedUser?.timezone || 'UTC'}</span>
+                </div>
+                <div className="flex items-center gap-3 text-sm">
+                  <Calendar className="h-4 w-4 text-muted-foreground" />
+                  <span>Created {new Date(selectedUser?.created_at || '').toLocaleDateString()}</span>
+                </div>
+
+                {/* Actions */}
+                <div className="space-y-2 pt-4 border-t border-border">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full justify-start"
+                    onClick={() => setConfirmRegenerate(selectedUser!)}
+                  >
+                    <Key className="mr-2 h-4 w-4" />
+                    Regenerate API Key
+                  </Button>
+                  {selectedUser?.is_active ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="w-full justify-start text-amber-500"
+                      onClick={() => deactivateMutation.mutate(selectedUser.id)}
+                    >
+                      <Ban className="mr-2 h-4 w-4" />
+                      Deactivate
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="w-full justify-start text-green-500"
+                      onClick={() => activateMutation.mutate(selectedUser!.id)}
+                    >
+                      <CheckCircle className="mr-2 h-4 w-4" />
+                      Activate
+                    </Button>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        )}
+
+        {/* Level 3: Chat View */}
+        {selectedUserId && selectedThreadId && (
+          <Card className="h-full overflow-hidden">
+            <CardHeader className="py-3 border-b border-border">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Button variant="ghost" size="sm" onClick={() => selectThread(null)}>
+                    <ArrowLeft className="h-4 w-4" />
+                  </Button>
+                  <CardTitle className="text-lg">
+                    {selectedThread?.title || 'Main Thread'}
+                  </CardTitle>
+                  {selectedThread?.is_main && (
+                    <Badge variant="outline" className="text-xs">
+                      Main
+                    </Badge>
+                  )}
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    copyLink({ user: selectedUserId, thread: selectedThreadId })
+                  }
+                >
+                  <Link2 className="h-4 w-4 mr-2" />
+                  Copy Link
                 </Button>
               </div>
             </CardHeader>
-            <CardContent className="space-y-6">
-              {/* Contact Info */}
-              <div className="space-y-3">
-                <h4 className="text-sm font-medium text-muted-foreground">Contact</h4>
-                <div className="space-y-2">
-                  {selectedUser.email && (
-                    <div className="flex items-center gap-3 text-sm">
-                      <Mail className="h-4 w-4 text-muted-foreground" />
-                      <span>{selectedUser.email}</span>
-                    </div>
-                  )}
-                  {selectedUser.phone_number && (
-                    <div className="flex items-center gap-3 text-sm">
-                      <Phone className="h-4 w-4 text-muted-foreground" />
-                      <span>{selectedUser.phone_number}</span>
-                    </div>
-                  )}
-                  {!selectedUser.email && !selectedUser.phone_number && (
-                    <p className="text-sm text-muted-foreground">No contact info</p>
-                  )}
+            <CardContent className="p-4 overflow-auto" style={{ height: 'calc(100% - 60px)' }}>
+              {messagesLoading ? (
+                <div className="flex items-center justify-center h-full text-muted-foreground">
+                  Loading messages...
                 </div>
-              </div>
-
-              {/* Identifiers */}
-              <div className="space-y-3">
-                <h4 className="text-sm font-medium text-muted-foreground">Identifiers</h4>
-                <div className="space-y-2">
-                  <div className="flex items-start gap-3 text-sm">
-                    <Hash className="h-4 w-4 mt-0.5 text-muted-foreground shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-xs text-muted-foreground">User ID</p>
-                      <p className="font-mono text-xs break-all">{selectedUser.id}</p>
-                    </div>
-                  </div>
+              ) : threadMessages?.length === 0 ? (
+                <div className="flex items-center justify-center h-full text-muted-foreground">
+                  No messages in this thread.
                 </div>
-              </div>
-
-              {/* Timestamps */}
-              <div className="space-y-3">
-                <h4 className="text-sm font-medium text-muted-foreground">Activity</h4>
-                <div className="space-y-2">
-                  <div className="flex items-center gap-3 text-sm">
-                    <Calendar className="h-4 w-4 text-muted-foreground" />
-                    <div>
-                      <p className="text-xs text-muted-foreground">Created</p>
-                      <p>{new Date(selectedUser.created_at).toLocaleString()}</p>
+              ) : (
+                <div className="space-y-6">
+                  {threadMessages?.map((message) => (
+                    <div
+                      key={message.id}
+                      ref={(el) => {
+                        if (el) messageRefs.current.set(message.id, el)
+                      }}
+                    >
+                      <ChatMessage
+                        message={message}
+                        run={messageRunMap.get(message.id)}
+                        isHighlighted={highlightMessageId === message.id}
+                        onCopyLink={() =>
+                          copyLink({
+                            user: selectedUserId,
+                            thread: selectedThreadId,
+                            message: message.id,
+                          })
+                        }
+                      />
                     </div>
-                  </div>
-                  <div className="flex items-center gap-3 text-sm">
-                    <Clock className="h-4 w-4 text-muted-foreground" />
-                    <div>
-                      <p className="text-xs text-muted-foreground">Last Updated</p>
-                      <p>{new Date(selectedUser.updated_at).toLocaleString()}</p>
-                    </div>
-                  </div>
-                  {selectedUser.last_seen_at && (
-                    <div className="flex items-center gap-3 text-sm">
-                      <Eye className="h-4 w-4 text-muted-foreground" />
-                      <div>
-                        <p className="text-xs text-muted-foreground">Last Seen</p>
-                        <p>{new Date(selectedUser.last_seen_at).toLocaleString()}</p>
-                      </div>
-                    </div>
-                  )}
+                  ))}
                 </div>
-              </div>
-
-              {/* Settings */}
-              <div className="space-y-3">
-                <h4 className="text-sm font-medium text-muted-foreground">Settings</h4>
-                <div className="space-y-2">
-                  <div className="flex items-center gap-3 text-sm">
-                    <Globe className="h-4 w-4 text-muted-foreground" />
-                    <div>
-                      <p className="text-xs text-muted-foreground">Timezone</p>
-                      <p>{selectedUser.timezone || 'UTC'}</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Stats */}
-              <div className="space-y-3">
-                <h4 className="text-sm font-medium text-muted-foreground">Stats</h4>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="rounded-lg border border-border p-3 text-center">
-                    <p className="text-2xl font-bold">{userThreadsCount?.count ?? '-'}</p>
-                    <p className="text-xs text-muted-foreground">Threads</p>
-                  </div>
-                  <Button
-                    variant="outline"
-                    className="h-auto flex-col py-3"
-                    onClick={() => {
-                      window.location.href = `/threads?user=${selectedUser.id}`
-                    }}
-                  >
-                    <span className="text-sm">View Threads</span>
-                    <ExternalLink className="h-3 w-3 mt-1" />
-                  </Button>
-                </div>
-              </div>
-
-              {/* Actions */}
-              <div className="space-y-2 pt-2 border-t border-border">
-                {selectedUser.is_active ? (
-                  <Button
-                    variant="outline"
-                    className="w-full justify-start text-amber-500 hover:text-amber-600"
-                    onClick={() => deactivateMutation.mutate(selectedUser.id)}
-                    disabled={deactivateMutation.isPending}
-                  >
-                    <Ban className="mr-2 h-4 w-4" />
-                    {deactivateMutation.isPending ? 'Deactivating...' : 'Deactivate User'}
-                  </Button>
-                ) : (
-                  <Button
-                    variant="outline"
-                    className="w-full justify-start text-green-500 hover:text-green-600"
-                    onClick={() => activateMutation.mutate(selectedUser.id)}
-                    disabled={activateMutation.isPending}
-                  >
-                    <CheckCircle className="mr-2 h-4 w-4" />
-                    {activateMutation.isPending ? 'Activating...' : 'Activate User'}
-                  </Button>
-                )}
-                {selectedUser.is_admin ? (
-                  <Button
-                    variant="outline"
-                    className="w-full justify-start text-amber-500 hover:text-amber-600"
-                    onClick={() => setConfirmDemote(selectedUser)}
-                  >
-                    <ShieldOff className="mr-2 h-4 w-4" />
-                    Remove Admin
-                  </Button>
-                ) : (
-                  <Button
-                    variant="outline"
-                    className="w-full justify-start text-purple-500 hover:text-purple-600"
-                    onClick={() => setConfirmPromote(selectedUser)}
-                  >
-                    <Shield className="mr-2 h-4 w-4" />
-                    Make Admin
-                  </Button>
-                )}
-                <Button
-                  variant="outline"
-                  className="w-full justify-start"
-                  onClick={() => setConfirmRegenerate(selectedUser)}
-                >
-                  <Key className="mr-2 h-4 w-4" />
-                  Regenerate API Key
-                </Button>
-                <Button
-                  variant="outline"
-                  className="w-full justify-start text-destructive hover:text-destructive"
-                  onClick={() => setConfirmDelete(selectedUser)}
-                >
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  Delete User
-                </Button>
-              </div>
+              )}
             </CardContent>
           </Card>
         )}
       </div>
 
-      {/* Regenerate Key Confirmation */}
+      {/* Dialogs */}
       <ConfirmDialog
         open={!!confirmRegenerate}
         onOpenChange={(open) => !open && setConfirmRegenerate(null)}
         title="Regenerate API Key?"
-        description={`This will invalidate the current API key for "${confirmRegenerate?.display_name || confirmRegenerate?.email || 'this user'}". Any applications using the old key will stop working immediately.`}
+        description={`This will invalidate the current API key for "${
+          confirmRegenerate?.display_name || confirmRegenerate?.email || 'this user'
+        }". Any applications using the old key will stop working immediately.`}
         confirmText="Regenerate Key"
         variant="destructive"
         onConfirm={() => confirmRegenerate && regenerateMutation.mutate(confirmRegenerate.id)}
         loading={regenerateMutation.isPending}
       />
 
-      {/* Delete User Confirmation */}
       <ConfirmDialog
         open={!!confirmDelete}
         onOpenChange={(open) => !open && setConfirmDelete(null)}
         title="Delete User?"
-        description={`This will permanently delete "${confirmDelete?.display_name || confirmDelete?.email || 'this user'}" and ALL their data including threads, messages, and runs. This action cannot be undone.`}
+        description={`This will permanently delete "${
+          confirmDelete?.display_name || confirmDelete?.email || 'this user'
+        }" and ALL their data including threads, messages, and runs. This action cannot be undone.`}
         confirmText="Delete User"
         variant="destructive"
-        onConfirm={() => {
-          // TODO: Implement delete
-          setConfirmDelete(null)
-        }}
+        onConfirm={() => setConfirmDelete(null)}
       />
 
-      {/* Promote to Admin Confirmation */}
       <ConfirmDialog
         open={!!confirmPromote}
         onOpenChange={(open) => !open && setConfirmPromote(null)}
         title="Promote to Admin?"
-        description={`This will give "${confirmPromote?.display_name || confirmPromote?.email || 'this user'}" full admin access. They will be able to manage all users, view all data, and modify system settings.`}
+        description={`This will give "${
+          confirmPromote?.display_name || confirmPromote?.email || 'this user'
+        }" full admin access.`}
         confirmText="Make Admin"
         onConfirm={() => confirmPromote && promoteMutation.mutate(confirmPromote.id)}
         loading={promoteMutation.isPending}
       />
 
-      {/* Demote from Admin Confirmation */}
       <ConfirmDialog
         open={!!confirmDemote}
         onOpenChange={(open) => !open && setConfirmDemote(null)}
         title="Remove Admin Access?"
-        description={`This will remove admin privileges from "${confirmDemote?.display_name || confirmDemote?.email || 'this user'}". They will no longer be able to manage other users or access admin features.`}
+        description={`This will remove admin privileges from "${
+          confirmDemote?.display_name || confirmDemote?.email || 'this user'
+        }".`}
         confirmText="Remove Admin"
         variant="destructive"
         onConfirm={() => confirmDemote && demoteMutation.mutate(confirmDemote.id)}
