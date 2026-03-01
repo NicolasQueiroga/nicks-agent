@@ -15,7 +15,13 @@ from app.core.json import json_dumps
 from app.core.logging import get_logger
 from app.core.security import is_admin_key
 from app.db.models import Message, Run, RunEvent
-from app.schemas import RunEventResponse, RunResponse
+from app.schemas import (
+    MessageResponse,
+    RunDetailResponse,
+    RunEventResponse,
+    RunResponse,
+    UserResponse,
+)
 from app.services.chat_runner import start_generation_task
 from app.services.redis_events import get_events_from_db, stream_events, stream_exists
 from app.services.run_lock import request_cancellation
@@ -108,6 +114,7 @@ async def count_runs(
     user: CurrentUser,
     status: str | None = None,
     thread_id: str | None = None,
+    user_id: str | None = None,
 ) -> dict[str, int]:
     """Count total runs with optional filters."""
     from sqlalchemy import func
@@ -121,10 +128,16 @@ async def count_runs(
     if thread_id:
         query = query.where(Run.thread_id == thread_id)
 
-    if not is_admin_key(api_key):
-        if user is None:
-            return {"count": 0}
-        query = query.join(Thread).where(Thread.user_id == user.id)
+    # Join Thread for user filtering
+    needs_join = user_id or not is_admin_key(api_key)
+    if needs_join:
+        query = query.join(Thread)
+        if user_id:
+            query = query.where(Thread.user_id == user_id)
+        elif not is_admin_key(api_key):
+            if user is None:
+                return {"count": 0}
+            query = query.where(Thread.user_id == user.id)
 
     result = await db.execute(query)
     count = result.scalar() or 0
@@ -139,6 +152,7 @@ async def list_runs(
     user: CurrentUser,
     status: str | None = None,
     thread_id: str | None = None,
+    user_id: str | None = None,
     limit: int = 50,
     offset: int = 0,
 ) -> list[RunResponse]:
@@ -153,6 +167,7 @@ async def list_runs(
         user: The current user (or None for admin)
         status: Filter by status (queued, running, completed, failed, cancelled)
         thread_id: Filter by thread ID
+        user_id: Filter by user ID (admin only)
         limit: Max results (default 50, max 100)
         offset: Pagination offset
 
@@ -182,11 +197,16 @@ async def list_runs(
     if thread_id:
         query = query.where(Run.thread_id == thread_id)
 
-    # Non-admin can only see their own runs
-    if not is_admin_key(api_key):
-        if user is None:
-            return []
-        query = query.join(Thread).where(Thread.user_id == user.id)
+    # User filtering
+    needs_join = user_id or not is_admin_key(api_key)
+    if needs_join:
+        query = query.join(Thread, Run.thread_id == Thread.id)
+        if user_id:
+            query = query.where(Thread.user_id == user_id)
+        elif not is_admin_key(api_key):
+            if user is None:
+                return []
+            query = query.where(Thread.user_id == user.id)
 
     # Pagination
     query = query.offset(offset).limit(limit)
@@ -224,6 +244,134 @@ async def get_run(
     """
     run = await _verify_run_access(db, run_id, api_key, user)
     return _build_run_response(run)
+
+
+@router.get("/{run_id}/details", response_model=RunDetailResponse)
+async def get_run_details(
+    run_id: str,
+    db: DbSession,
+    api_key: ApiKey,
+    user: CurrentUser,
+) -> RunDetailResponse:
+    """
+    Get detailed run information including user, messages, and events.
+
+    This endpoint returns everything needed to display a run card:
+    - Run metadata (status, timing, etc.)
+    - User who owns the thread
+    - Input message (the trigger message)
+    - Output message (the assistant's response)
+    - Events (without tokens for performance)
+
+    Args:
+        run_id: The run identifier
+        db: Database session
+        api_key: API key
+        user: The current user (or None for admin)
+
+    Returns:
+        Run with full context
+
+    Raises:
+        HTTPException: If run not found or unauthorized
+    """
+    from app.db.models import Thread, User
+
+    # Verify access and get run with thread
+    run = await _verify_run_access(db, run_id, api_key, user)
+
+    # Get thread and user
+    thread_result = await db.execute(
+        select(Thread).options(joinedload(Thread.user)).where(Thread.id == run.thread_id)
+    )
+    thread = thread_result.scalar_one_or_none()
+    thread_user = thread.user if thread else None
+
+    # Get input message (trigger_message_id from run metadata)
+    input_message = None
+    trigger_id = run.metadata_.get("trigger_message_id") if run.metadata_ else None
+    if trigger_id:
+        result = await db.execute(select(Message).where(Message.id == trigger_id))
+        input_message = result.scalar_one_or_none()
+
+    # Get output message (assistant message with run_id in metadata)
+    output_message = None
+    result = await db.execute(
+        select(Message)
+        .where(Message.thread_id == run.thread_id)
+        .where(Message.role == "assistant")
+        .where(Message.metadata_["run_id"].astext == run_id)
+    )
+    output_message = result.scalar_one_or_none()
+
+    # Get events (without tokens)
+    events_result = await db.execute(
+        select(RunEvent)
+        .where(RunEvent.run_id == run_id)
+        .where(RunEvent.type != "assistant.token")
+        .order_by(RunEvent.seq)
+    )
+    events = events_result.scalars().all()
+
+    return RunDetailResponse(
+        id=run.id,
+        thread_id=run.thread_id,
+        status=run.status,
+        created_at=run.created_at,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+        error=run.error,
+        retry_count=run.retry_count,
+        max_retries=run.max_retries,
+        original_run_id=run.original_run_id,
+        metadata=run.metadata_,
+        user=UserResponse(
+            id=thread_user.id,
+            phone_number=thread_user.phone_number,
+            email=thread_user.email,
+            display_name=thread_user.display_name,
+            timezone=thread_user.timezone,
+            is_active=thread_user.is_active,
+            is_admin=thread_user.is_admin,
+            created_at=thread_user.created_at,
+            updated_at=thread_user.updated_at,
+            last_seen_at=thread_user.last_seen_at,
+        )
+        if thread_user
+        else None,
+        input_message=MessageResponse(
+            id=input_message.id,
+            thread_id=input_message.thread_id,
+            role=input_message.role,
+            content=input_message.content,
+            status=input_message.status,
+            created_at=input_message.created_at,
+            metadata=input_message.metadata_,
+        )
+        if input_message
+        else None,
+        output_message=MessageResponse(
+            id=output_message.id,
+            thread_id=output_message.thread_id,
+            role=output_message.role,
+            content=output_message.content,
+            status=output_message.status,
+            created_at=output_message.created_at,
+            metadata=output_message.metadata_,
+        )
+        if output_message
+        else None,
+        events=[
+            RunEventResponse(
+                id=event.id,
+                seq=event.seq,
+                type=event.type,
+                data=event.data,
+                created_at=event.created_at,
+            )
+            for event in events
+        ],
+    )
 
 
 @router.post("/{run_id}/cancel", response_model=RunResponse)

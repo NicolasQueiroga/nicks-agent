@@ -2,7 +2,6 @@ import { NavLink, Outlet } from 'react-router-dom'
 import {
   LayoutDashboard,
   Users,
-  MessageSquare,
   Activity,
   Settings,
   LogOut,
@@ -14,7 +13,6 @@ const navigation = [
   { name: 'Dashboard', href: '/', icon: LayoutDashboard },
   { name: 'Playground', href: '/playground', icon: Terminal },
   { name: 'Users', href: '/users', icon: Users },
-  { name: 'Threads', href: '/threads', icon: MessageSquare },
   { name: 'Runs', href: '/runs', icon: Activity },
   { name: 'Settings', href: '/settings', icon: Settings },
 ]

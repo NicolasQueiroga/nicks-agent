@@ -4,6 +4,7 @@ import type {
   Thread,
   Message,
   Run,
+  RunWithDetails,
   RunEvent,
   HealthResponse,
   CreateUserRequest,
@@ -141,23 +142,26 @@ export const messages = {
 
 // Runs
 export const runs = {
-  list: (params?: { status?: string; thread_id?: string; limit?: number; offset?: number }) => {
+  list: (params?: { status?: string; thread_id?: string; user_id?: string; limit?: number; offset?: number }) => {
     const searchParams = new URLSearchParams()
     if (params?.status) searchParams.set('status', params.status)
     if (params?.thread_id) searchParams.set('thread_id', params.thread_id)
+    if (params?.user_id) searchParams.set('user_id', params.user_id)
     if (params?.limit) searchParams.set('limit', params.limit.toString())
     if (params?.offset) searchParams.set('offset', params.offset.toString())
     const qs = searchParams.toString()
     return request<Run[]>(`/v1/runs${qs ? `?${qs}` : ''}`)
   },
-  count: (params?: { status?: string; thread_id?: string }) => {
+  count: (params?: { status?: string; thread_id?: string; user_id?: string }) => {
     const searchParams = new URLSearchParams()
     if (params?.status) searchParams.set('status', params.status)
     if (params?.thread_id) searchParams.set('thread_id', params.thread_id)
+    if (params?.user_id) searchParams.set('user_id', params.user_id)
     const qs = searchParams.toString()
     return request<{ count: number }>(`/v1/runs/count${qs ? `?${qs}` : ''}`)
   },
   get: (id: string) => request<Run>(`/v1/runs/${id}`),
+  details: (id: string) => request<RunWithDetails>(`/v1/runs/${id}/details`),
   cancel: (id: string) => request<Run>(`/v1/runs/${id}/cancel`, { method: 'POST' }),
   retry: (id: string) => request<Run>(`/v1/runs/${id}/retry`, { method: 'POST' }),
   events: (id: string, includeTokens = false) => {

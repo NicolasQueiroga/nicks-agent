@@ -154,6 +154,29 @@ class CreateMessageResponse(BaseSchema):
     run: RunResponse
 
 
+class RunDetailResponse(BaseSchema):
+    """Run response with full context (user, messages, events)."""
+
+    # Run fields
+    id: str
+    thread_id: str
+    status: str
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    error: str | None = None
+    retry_count: int = 0
+    max_retries: int = 3
+    original_run_id: str | None = None
+    metadata: dict[str, Any] | None = Field(default=None, alias="metadata_")
+
+    # Context fields
+    user: UserResponse | None = None
+    input_message: MessageResponse | None = None
+    output_message: MessageResponse | None = None
+    events: list["RunEventResponse"] = Field(default_factory=list)
+
+
 # Run Event schemas
 class RunEventResponse(BaseSchema):
     """Run event response for timeline visualization."""

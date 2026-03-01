@@ -5,7 +5,6 @@ import { LoginPage } from '@/pages/login'
 import { OnboardingPage } from '@/pages/onboarding'
 import { DashboardPage } from '@/pages/dashboard'
 import { UsersPage } from '@/pages/users'
-import { ThreadsPage } from '@/pages/threads'
 import { RunsPage } from '@/pages/runs'
 import { SettingsPage } from '@/pages/settings'
 import { PlaygroundPage } from '@/pages/playground'
@@ -102,7 +101,6 @@ function App() {
             <Route index element={<DashboardPage />} />
             <Route path="playground" element={<PlaygroundPage />} />
             <Route path="users" element={<UsersPage />} />
-            <Route path="threads" element={<ThreadsPage />} />
             <Route path="runs" element={<RunsPage />} />
             <Route path="settings" element={<SettingsPage />} />
           </Route>

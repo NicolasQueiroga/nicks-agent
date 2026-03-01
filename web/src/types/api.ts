@@ -50,6 +50,13 @@ export interface Run {
   metadata: Record<string, unknown> | null
 }
 
+export interface RunWithDetails extends Run {
+  user: User | null
+  input_message: Message | null
+  output_message: Message | null
+  events: RunEvent[]
+}
+
 export interface RunEvent {
   id: number
   seq: number
