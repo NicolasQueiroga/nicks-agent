@@ -28,14 +28,15 @@ const runStatusConfig: Record<
   {
     icon: typeof CheckCircle
     color: string
+    bgColor: string
     label: string
   }
 > = {
-  completed: { icon: CheckCircle, color: 'text-green-400', label: 'completed' },
-  failed: { icon: XCircle, color: 'text-red-400', label: 'failed' },
-  cancelled: { icon: Ban, color: 'text-gray-400', label: 'cancelled' },
-  running: { icon: Loader2, color: 'text-blue-400', label: 'running' },
-  queued: { icon: Clock, color: 'text-muted-foreground', label: 'queued' },
+  completed: { icon: CheckCircle, color: 'text-green-500', bgColor: 'bg-green-500/10', label: 'completed' },
+  failed: { icon: XCircle, color: 'text-red-500', bgColor: 'bg-red-500/10', label: 'failed' },
+  cancelled: { icon: Ban, color: 'text-gray-400', bgColor: 'bg-gray-400/10', label: 'cancelled' },
+  running: { icon: Loader2, color: 'text-blue-500', bgColor: 'bg-blue-500/10', label: 'running' },
+  queued: { icon: Clock, color: 'text-yellow-500', bgColor: 'bg-yellow-500/10', label: 'queued' },
 }
 
 function RunStatusBadge({ run, onViewEvents }: { run: Run; onViewEvents: () => void }) {
@@ -47,26 +48,23 @@ function RunStatusBadge({ run, onViewEvents }: { run: Run; onViewEvents: () => v
     : null
 
   return (
-    <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+    <button
+      onClick={(e) => {
+        e.stopPropagation()
+        onViewEvents()
+      }}
+      className={`mt-2 inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs ${config.bgColor} hover:opacity-80 transition-opacity`}
+    >
       <StatusIcon className={`h-3 w-3 ${config.color} ${run.status === 'running' ? 'animate-spin' : ''}`} />
-      <span>{config.label}</span>
+      <span className={config.color}>{config.label}</span>
       {duration && (
         <>
-          <span>·</span>
-          <span>{duration}s</span>
+          <span className="text-muted-foreground">·</span>
+          <span className="text-muted-foreground">{duration}s</span>
         </>
       )}
-      <button
-        onClick={(e) => {
-          e.stopPropagation()
-          onViewEvents()
-        }}
-        className="flex items-center gap-1 hover:text-foreground transition-colors"
-      >
-        <ArrowRight className="h-3 w-3" />
-        events
-      </button>
-    </div>
+      <ArrowRight className="h-3 w-3 text-muted-foreground" />
+    </button>
   )
 }
 
@@ -126,14 +124,19 @@ export function ThreadsPage() {
     placeholderData: keepPreviousData,
   })
 
-  // Map message IDs to their runs (trigger_message_id in run metadata)
+  // Map message IDs to their runs
+  // We show run status on USER messages (they trigger the run)
+  // A run's metadata contains trigger_message_id pointing to the user message
   const messageRunMap = new Map<string, Run>()
-  threadRuns?.forEach((run) => {
-    const triggerId = run.metadata?.trigger_message_id as string | undefined
-    if (triggerId) {
-      messageRunMap.set(triggerId, run)
-    }
-  })
+  if (threadRuns && messages) {
+    threadRuns.forEach((run) => {
+      const triggerId = run.metadata?.trigger_message_id as string | undefined
+      if (triggerId) {
+        // Map the trigger (user) message to its run
+        messageRunMap.set(triggerId, run)
+      }
+    })
+  }
 
   // Reset to page 1 if we're on an invalid page (no messages but page > 1)
   useEffect(() => {

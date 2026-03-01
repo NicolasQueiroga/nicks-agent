@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import {
   Play,
   CheckCircle,
@@ -132,7 +132,6 @@ function formatTimestamp(timestamp: string, baseTime?: string): string {
       hour: '2-digit', 
       minute: '2-digit', 
       second: '2-digit',
-      fractionalSecondDigits: 3 
     })
   }
   
@@ -150,58 +149,76 @@ interface EventNodeProps {
   event: RunEvent
   baseTime?: string
   isLast: boolean
+  forceExpanded?: boolean
 }
 
-function EventNode({ event, baseTime, isLast }: EventNodeProps) {
+function EventNode({ event, baseTime, isLast, forceExpanded }: EventNodeProps) {
   const [isExpanded, setIsExpanded] = useState(false)
   const config = getEventConfig(event.type)
   const Icon = config.icon
   const hasData = event.data && Object.keys(event.data).length > 0
+  
+  // Sync with forceExpanded prop
+  useEffect(() => {
+    if (forceExpanded !== undefined) {
+      setIsExpanded(forceExpanded)
+    }
+  }, [forceExpanded])
 
-  const copyEventData = () => {
+  const copyEventData = (e: React.MouseEvent) => {
+    e.stopPropagation()
     navigator.clipboard.writeText(JSON.stringify(event, null, 2))
   }
+
+  // For token events, show a condensed view
+  const isTokenEvent = event.type === 'assistant.token'
+  const tokenContent = isTokenEvent ? (event.data?.token || event.data?.content || '') as string : ''
 
   return (
     <div className="relative flex gap-3">
       {/* Timeline connector */}
       <div className="flex flex-col items-center">
-        <div className={`flex h-8 w-8 items-center justify-center rounded-full ${config.bgColor}`}>
-          <Icon className={`h-4 w-4 ${config.color}`} />
+        <div className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${config.bgColor}`}>
+          <Icon className={`h-3 w-3 ${config.color}`} />
         </div>
-        {!isLast && <div className="w-px flex-1 bg-border" />}
+        {!isLast && <div className="w-px flex-1 bg-border min-h-[8px]" />}
       </div>
 
       {/* Event content */}
-      <div className="flex-1 pb-4">
+      <div className="flex-1 pb-3 min-w-0">
         <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
               onClick={() => hasData && setIsExpanded(!isExpanded)}
-              className={`flex items-center gap-1 text-sm font-medium ${hasData ? 'cursor-pointer hover:text-foreground' : ''}`}
+              className={`flex items-center gap-1 text-sm font-medium shrink-0 ${hasData ? 'cursor-pointer hover:text-foreground' : ''}`}
               disabled={!hasData}
             >
               {hasData && (
                 isExpanded ? (
-                  <ChevronDown className="h-4 w-4" />
+                  <ChevronDown className="h-3 w-3" />
                 ) : (
-                  <ChevronRight className="h-4 w-4" />
+                  <ChevronRight className="h-3 w-3" />
                 )
               )}
-              <span>{config.label}</span>
+              <span className="text-xs">{config.label}</span>
             </button>
-            <Badge variant="outline" className="text-xs font-mono">
+            {isTokenEvent && tokenContent && (
+              <code className="text-xs bg-muted px-1 py-0.5 rounded truncate max-w-[200px]">
+                "{tokenContent}"
+              </code>
+            )}
+            <Badge variant="outline" className="text-[10px] font-mono shrink-0">
               #{event.seq}
             </Badge>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-muted-foreground font-mono">
+          <div className="flex items-center gap-1 shrink-0">
+            <span className="text-[10px] text-muted-foreground font-mono">
               {formatTimestamp(event.created_at, baseTime)}
             </span>
             <Button
               variant="ghost"
               size="sm"
-              className="h-6 w-6 p-0 opacity-0 group-hover:opacity-100"
+              className="h-5 w-5 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
               onClick={copyEventData}
               title="Copy event JSON"
             >
@@ -210,9 +227,9 @@ function EventNode({ event, baseTime, isLast }: EventNodeProps) {
           </div>
         </div>
 
-        {/* Event data preview */}
-        {event.data && !isExpanded && (
-          <p className="mt-1 text-xs text-muted-foreground truncate max-w-md">
+        {/* Event data preview (only for non-token events) */}
+        {!isTokenEvent && event.data && !isExpanded && (
+          <p className="mt-1 text-xs text-muted-foreground truncate">
             {Object.entries(event.data)
               .slice(0, 2)
               .map(([k, v]) => `${k}: ${typeof v === 'string' ? v.slice(0, 30) : JSON.stringify(v).slice(0, 30)}`)
@@ -223,7 +240,7 @@ function EventNode({ event, baseTime, isLast }: EventNodeProps) {
 
         {/* Expanded data */}
         {isExpanded && event.data && (
-          <pre className="mt-2 overflow-x-auto rounded-md bg-muted p-3 text-xs">
+          <pre className="mt-2 overflow-x-auto rounded-md bg-muted p-2 text-xs max-h-[200px] overflow-y-auto">
             {JSON.stringify(event.data, null, 2)}
           </pre>
         )}
@@ -241,8 +258,9 @@ export function EventTimeline({
   const [expandAll, setExpandAll] = useState(false)
   const [filterType, setFilterType] = useState<string | null>(null)
 
-  // Get unique event types for filter
+  // Get unique event types for filter (excluding tokens if not shown)
   const eventTypes = [...new Set(events.map((e) => e.type))]
+    .filter((t) => showTokens || t !== 'assistant.token')
 
   // Filter events
   const filteredEvents = events.filter((e) => {
@@ -251,8 +269,16 @@ export function EventTimeline({
     return true
   })
 
+  // Count tokens for display
+  const tokenCount = events.filter((e) => e.type === 'assistant.token').length
+
   // Get base time for relative timestamps
   const baseTime = events.length > 0 ? events[0].created_at : undefined
+
+  // Reset expandAll when events change
+  useEffect(() => {
+    setExpandAll(false)
+  }, [events])
 
   if (isLoading) {
     return (
@@ -273,46 +299,45 @@ export function EventTimeline({
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-2">
-          <Filter className="h-4 w-4 text-muted-foreground" />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Filter className="h-4 w-4 text-muted-foreground shrink-0" />
           <div className="flex flex-wrap gap-1">
             <Badge
               variant={filterType === null ? 'default' : 'outline'}
-              className="cursor-pointer"
+              className="cursor-pointer text-xs"
               onClick={() => setFilterType(null)}
             >
-              All ({events.filter((e) => showTokens || e.type !== 'assistant.token').length})
+              All ({filteredEvents.length})
             </Badge>
-            {eventTypes
-              .filter((t) => showTokens || t !== 'assistant.token')
-              .slice(0, 5)
-              .map((type) => (
-                <Badge
-                  key={type}
-                  variant={filterType === type ? 'default' : 'outline'}
-                  className="cursor-pointer"
-                  onClick={() => setFilterType(filterType === type ? null : type)}
-                >
-                  {type.split('.')[1] || type}
-                </Badge>
-              ))}
+            {eventTypes.slice(0, 5).map((type) => (
+              <Badge
+                key={type}
+                variant={filterType === type ? 'default' : 'outline'}
+                className="cursor-pointer text-xs"
+                onClick={() => setFilterType(filterType === type ? null : type)}
+              >
+                {type.split('.')[1] || type}
+              </Badge>
+            ))}
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {onToggleTokens && (
+          {onToggleTokens && tokenCount > 0 && (
             <Button
-              variant="outline"
+              variant={showTokens ? 'default' : 'outline'}
               size="sm"
               onClick={() => onToggleTokens(!showTokens)}
+              className="text-xs"
             >
-              {showTokens ? 'Hide Tokens' : 'Show Tokens'}
+              {showTokens ? `Hide Tokens (${tokenCount})` : `Show Tokens (${tokenCount})`}
             </Button>
           )}
           <Button
             variant="outline"
             size="sm"
             onClick={() => setExpandAll(!expandAll)}
+            className="text-xs"
           >
             {expandAll ? 'Collapse All' : 'Expand All'}
           </Button>
@@ -320,7 +345,7 @@ export function EventTimeline({
       </div>
 
       {/* Timeline */}
-      <div className="rounded-lg border border-border bg-card p-4">
+      <div className="rounded-lg border border-border bg-card p-4 max-h-[500px] overflow-y-auto">
         <div className="space-y-0">
           {filteredEvents.map((event, index) => (
             <div key={event.id} className="group">
@@ -328,6 +353,7 @@ export function EventTimeline({
                 event={event}
                 baseTime={baseTime}
                 isLast={index === filteredEvents.length - 1}
+                forceExpanded={expandAll}
               />
             </div>
           ))}
@@ -339,10 +365,11 @@ export function EventTimeline({
         <span>
           {filteredEvents.length} event{filteredEvents.length !== 1 ? 's' : ''}
           {filterType && ` (filtered by ${filterType})`}
+          {showTokens && tokenCount > 0 && ` · ${tokenCount} tokens`}
         </span>
         {baseTime && filteredEvents.length > 0 && (
           <span>
-            Total duration:{' '}
+            Duration:{' '}
             {formatTimestamp(
               filteredEvents[filteredEvents.length - 1].created_at,
               baseTime
