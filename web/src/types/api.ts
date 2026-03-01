@@ -50,6 +50,14 @@ export interface Run {
   metadata: Record<string, unknown> | null
 }
 
+export interface RunEvent {
+  id: number
+  seq: number
+  type: string // run.created, assistant.token, tool.started, etc.
+  data: Record<string, unknown> | null
+  created_at: string
+}
+
 export interface HealthResponse {
   status: string
   environment: string

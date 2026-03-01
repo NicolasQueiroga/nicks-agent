@@ -15,7 +15,7 @@ from app.core.json import json_dumps
 from app.core.logging import get_logger
 from app.core.security import is_admin_key
 from app.db.models import Message, Run, RunEvent
-from app.schemas import RunResponse
+from app.schemas import RunEventResponse, RunResponse
 from app.services.chat_runner import start_generation_task
 from app.services.redis_events import get_events_from_db, stream_events, stream_exists
 from app.services.run_lock import request_cancellation
@@ -379,6 +379,57 @@ async def retry_run(
     )
 
     return _build_run_response(new_run)
+
+
+@router.get("/{run_id}/events/list", response_model=list[RunEventResponse])
+async def list_run_events(
+    run_id: str,
+    db: DbSession,
+    api_key: ApiKey,
+    user: CurrentUser,
+    include_tokens: bool = False,
+) -> list[RunEventResponse]:
+    """
+    Get all events for a run as JSON (for dashboard visualization).
+
+    By default, excludes assistant.token events for performance.
+    Set include_tokens=true to include all events.
+
+    Args:
+        run_id: The run identifier
+        db: Database session
+        api_key: API key
+        user: The current user (or None for admin)
+        include_tokens: Whether to include assistant.token events
+
+    Returns:
+        List of run events
+    """
+    # Verify access
+    await _verify_run_access(db, run_id, api_key, user)
+
+    # Build query
+    query = select(RunEvent).where(RunEvent.run_id == run_id)
+
+    # Filter out tokens by default (too many events)
+    if not include_tokens:
+        query = query.where(RunEvent.type != "assistant.token")
+
+    query = query.order_by(RunEvent.seq)
+
+    result = await db.execute(query)
+    events = result.scalars().all()
+
+    return [
+        RunEventResponse(
+            id=event.id,
+            seq=event.seq,
+            type=event.type,
+            data=event.data,
+            created_at=event.created_at,
+        )
+        for event in events
+    ]
 
 
 @router.get("/{run_id}/events")

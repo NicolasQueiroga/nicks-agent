@@ -154,6 +154,17 @@ class CreateMessageResponse(BaseSchema):
     run: RunResponse
 
 
+# Run Event schemas
+class RunEventResponse(BaseSchema):
+    """Run event response for timeline visualization."""
+
+    id: int
+    seq: int
+    type: str = Field(description="Event type (e.g., run.created, assistant.token)")
+    data: dict[str, Any] | None = None
+    created_at: datetime
+
+
 # SSE Event schemas
 class SSEEvent(BaseSchema):
     """Server-Sent Event format."""

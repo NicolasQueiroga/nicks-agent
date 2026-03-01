@@ -1,17 +1,78 @@
 import { useEffect, useRef } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useSearchParams, useNavigate } from 'react-router-dom'
 import { useQuery, keepPreviousData } from '@tanstack/react-query'
-import { MessageSquare, ChevronRight, User as UserIcon, Star, Link2 } from 'lucide-react'
+import {
+  MessageSquare,
+  ChevronRight,
+  User as UserIcon,
+  Star,
+  Link2,
+  CheckCircle,
+  XCircle,
+  Clock,
+  Loader2,
+  Ban,
+  ArrowRight,
+} from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Pagination } from '@/components/ui/pagination'
 import { api } from '@/api/client'
-import type { User, Thread, Message } from '@/types/api'
+import type { User, Thread, Message, Run } from '@/types/api'
+
+// Status config for run badges
+const runStatusConfig: Record<
+  string,
+  {
+    icon: typeof CheckCircle
+    color: string
+    label: string
+  }
+> = {
+  completed: { icon: CheckCircle, color: 'text-green-400', label: 'completed' },
+  failed: { icon: XCircle, color: 'text-red-400', label: 'failed' },
+  cancelled: { icon: Ban, color: 'text-gray-400', label: 'cancelled' },
+  running: { icon: Loader2, color: 'text-blue-400', label: 'running' },
+  queued: { icon: Clock, color: 'text-muted-foreground', label: 'queued' },
+}
+
+function RunStatusBadge({ run, onViewEvents }: { run: Run; onViewEvents: () => void }) {
+  const config = runStatusConfig[run.status] || runStatusConfig.queued
+  const StatusIcon = config.icon
+  
+  const duration = run.finished_at && run.started_at
+    ? ((new Date(run.finished_at).getTime() - new Date(run.started_at).getTime()) / 1000).toFixed(1)
+    : null
+
+  return (
+    <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+      <StatusIcon className={`h-3 w-3 ${config.color} ${run.status === 'running' ? 'animate-spin' : ''}`} />
+      <span>{config.label}</span>
+      {duration && (
+        <>
+          <span>·</span>
+          <span>{duration}s</span>
+        </>
+      )}
+      <button
+        onClick={(e) => {
+          e.stopPropagation()
+          onViewEvents()
+        }}
+        className="flex items-center gap-1 hover:text-foreground transition-colors"
+      >
+        <ArrowRight className="h-3 w-3" />
+        events
+      </button>
+    </div>
+  )
+}
 
 export function ThreadsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
+  const navigate = useNavigate()
   const messageRefs = useRef<Map<string, HTMLDivElement>>(new Map())
 
   // URL state
@@ -55,6 +116,23 @@ export function ThreadsPage() {
       api.messages.list(selectedThreadId!, messagesLimit, (messagesPage - 1) * messagesLimit),
     enabled: !!selectedThreadId,
     placeholderData: keepPreviousData,
+  })
+
+  // Fetch runs for selected thread (to show run status on messages)
+  const { data: threadRuns } = useQuery({
+    queryKey: ['runs', 'thread', selectedThreadId],
+    queryFn: () => api.runs.list({ thread_id: selectedThreadId!, limit: 100 }),
+    enabled: !!selectedThreadId,
+    placeholderData: keepPreviousData,
+  })
+
+  // Map message IDs to their runs (trigger_message_id in run metadata)
+  const messageRunMap = new Map<string, Run>()
+  threadRuns?.forEach((run) => {
+    const triggerId = run.metadata?.trigger_message_id as string | undefined
+    if (triggerId) {
+      messageRunMap.set(triggerId, run)
+    }
   })
 
   // Reset to page 1 if we're on an invalid page (no messages but page > 1)
@@ -299,9 +377,18 @@ export function ThreadsPage() {
                           </Button>
                         </div>
                         <p className="whitespace-pre-wrap text-sm">{message.content}</p>
-                        <p className="mt-1 font-mono text-xs opacity-50">
-                          {message.id.slice(0, 8)}
-                        </p>
+                        <div className="mt-1 flex items-center justify-between">
+                          <p className="font-mono text-xs opacity-50">
+                            {message.id.slice(0, 8)}
+                          </p>
+                          {/* Show run status for messages that triggered a run */}
+                          {messageRunMap.get(message.id) && (
+                            <RunStatusBadge
+                              run={messageRunMap.get(message.id)!}
+                              onViewEvents={() => navigate(`/runs?run=${messageRunMap.get(message.id)!.id}`)}
+                            />
+                          )}
+                        </div>
                       </div>
                     </div>
                   ))}

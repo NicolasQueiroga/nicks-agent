@@ -12,6 +12,7 @@ import {
   Loader2,
   Ban,
   Copy,
+  Activity,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -20,6 +21,7 @@ import { Input } from '@/components/ui/input'
 import { ConfirmDialog } from '@/components/ui/dialog'
 import { Dropdown, DropdownItem } from '@/components/ui/dropdown'
 import { Pagination } from '@/components/ui/pagination'
+import { EventTimeline } from '@/components/event-timeline'
 import { usePagination } from '@/hooks/usePagination'
 import { api } from '@/api/client'
 import type { Run } from '@/types/api'
@@ -53,6 +55,7 @@ export function RunsPage() {
   const [selectedRun, setSelectedRun] = useState<Run | null>(null)
   const [confirmCancel, setConfirmCancel] = useState<Run | null>(null)
   const [confirmRetry, setConfirmRetry] = useState<Run | null>(null)
+  const [showTokens, setShowTokens] = useState(false)
   const queryClient = useQueryClient()
 
   const { page, limit, offset, setPage, setLimit, getParam, setParam, setParams } = usePagination({
@@ -132,6 +135,15 @@ export function RunsPage() {
 
   // Show URL-specified run if no run is selected
   const displayRun = selectedRun || urlRun || null
+
+  // Fetch events for the selected run
+  const { data: runEvents, isLoading: eventsLoading } = useQuery({
+    queryKey: ['run', displayRun?.id, 'events', showTokens],
+    queryFn: () => api.runs.events(displayRun!.id, showTokens),
+    enabled: !!displayRun?.id,
+    // Auto-refresh for active runs
+    refetchInterval: displayRun?.status === 'running' || displayRun?.status === 'queued' ? 2000 : false,
+  })
 
   return (
     <div className="space-y-8">
@@ -405,6 +417,20 @@ export function RunsPage() {
                   <p className="text-sm text-destructive">{displayRun.error}</p>
                 </div>
               )}
+            </div>
+
+            {/* Event Timeline */}
+            <div className="mt-6 border-t border-border pt-6">
+              <div className="mb-4 flex items-center gap-2">
+                <Activity className="h-5 w-5 text-muted-foreground" />
+                <h3 className="text-lg font-semibold">Event Timeline</h3>
+              </div>
+              <EventTimeline
+                events={runEvents || []}
+                isLoading={eventsLoading}
+                showTokens={showTokens}
+                onToggleTokens={setShowTokens}
+              />
             </div>
           </CardContent>
         </Card>

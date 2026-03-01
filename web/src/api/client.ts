@@ -4,6 +4,7 @@ import type {
   Thread,
   Message,
   Run,
+  RunEvent,
   HealthResponse,
   CreateUserRequest,
   CreateThreadRequest,
@@ -159,6 +160,10 @@ export const runs = {
   get: (id: string) => request<Run>(`/v1/runs/${id}`),
   cancel: (id: string) => request<Run>(`/v1/runs/${id}/cancel`, { method: 'POST' }),
   retry: (id: string) => request<Run>(`/v1/runs/${id}/retry`, { method: 'POST' }),
+  events: (id: string, includeTokens = false) => {
+    const params = includeTokens ? '?include_tokens=true' : ''
+    return request<RunEvent[]>(`/v1/runs/${id}/events/list${params}`)
+  },
 }
 
 export const api = {
