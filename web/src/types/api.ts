@@ -47,7 +47,9 @@ export interface Run {
   retry_count: number
   max_retries: number
   original_run_id: string | null
-  metadata: Record<string, unknown> | null
+  // API returns metadata_ due to Pydantic alias
+  metadata?: Record<string, unknown> | null
+  metadata_?: Record<string, unknown> | null
 }
 
 export interface RunWithDetails extends Run {

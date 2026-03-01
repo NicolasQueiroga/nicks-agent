@@ -138,31 +138,33 @@ export function UsersPage() {
     retry: 2,
   })
 
-  // Map assistant messages to their runs - FIXED ORDER
+  // Map assistant messages to their runs
   const messageRunMap = new Map<string, Run>()
-  if (threadRuns && allMessages.length > 0) {
-    // Build a map of message_id -> run using run metadata
-    threadRuns.forEach((run) => {
-      // Primary: Check if run has output_message_id in metadata
-      const outputMsgId = run.metadata?.output_message_id as string | undefined
-      if (outputMsgId) {
-        messageRunMap.set(outputMsgId, run)
-        return
-      }
+  if (threadRuns && threadRuns.length > 0 && allMessages.length > 0) {
+    // Helper to get metadata (handles both metadata and metadata_ field names)
+    const getRunMetadata = (run: Run): Record<string, unknown> | null => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return run.metadata || (run as any).metadata_ || null
+    }
+    
+    // Sort runs by created_at to process in order
+    const sortedRuns = [...threadRuns].sort(
+      (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+    )
+    
+    // Step 1: Try to map using trigger_message_id
+    sortedRuns.forEach((run) => {
+      const metadata = getRunMetadata(run)
+      const triggerId = metadata?.trigger_message_id as string | undefined
       
-      // Secondary: Check trigger_message_id and find the next assistant message
-      const triggerId = run.metadata?.trigger_message_id as string | undefined
       if (triggerId) {
         const triggerIndex = allMessages.findIndex((m) => m.id === triggerId)
         if (triggerIndex !== -1) {
           // Find the next assistant message after the trigger
           for (let i = triggerIndex + 1; i < allMessages.length; i++) {
             const nextMsg = allMessages[i]
-            if (nextMsg.role === 'assistant') {
-              // Only map if not already mapped
-              if (!messageRunMap.has(nextMsg.id)) {
-                messageRunMap.set(nextMsg.id, run)
-              }
+            if (nextMsg.role === 'assistant' && !messageRunMap.has(nextMsg.id)) {
+              messageRunMap.set(nextMsg.id, run)
               break
             }
           }
@@ -170,15 +172,22 @@ export function UsersPage() {
       }
     })
     
-    // Fallback: Check message metadata for run_id
-    allMessages.forEach((msg) => {
-      if (msg.role === 'assistant' && msg.metadata?.run_id && !messageRunMap.has(msg.id)) {
-        const run = threadRuns.find((r) => r.id === msg.metadata?.run_id)
-        if (run) {
-          messageRunMap.set(msg.id, run)
+    // Step 2: Fallback - match remaining runs to remaining assistant messages by time
+    if (messageRunMap.size < sortedRuns.length) {
+      const unmappedRuns = sortedRuns.filter(
+        (run) => ![...messageRunMap.values()].some((r) => r.id === run.id)
+      )
+      const unmappedAssistantMsgs = allMessages
+        .filter((m) => m.role === 'assistant' && !messageRunMap.has(m.id))
+        .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+      
+      // Match by order
+      unmappedRuns.forEach((run, idx) => {
+        if (idx < unmappedAssistantMsgs.length) {
+          messageRunMap.set(unmappedAssistantMsgs[idx].id, run)
         }
-      }
-    })
+      })
+    }
   }
 
   const totalPages = Math.ceil((usersCount?.count || 0) / limit)
