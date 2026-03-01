@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import {
   RefreshCw,
@@ -55,7 +55,8 @@ export function RunsPage() {
   const [selectedRun, setSelectedRun] = useState<Run | null>(null)
   const [confirmCancel, setConfirmCancel] = useState<Run | null>(null)
   const [confirmRetry, setConfirmRetry] = useState<Run | null>(null)
-  const [showTokens, setShowTokens] = useState(false)
+  const [highlightRunId, setHighlightRunId] = useState<string | null>(null)
+  const runRefs = useRef<Map<string, HTMLTableRowElement>>(new Map())
   const queryClient = useQueryClient()
 
   const { page, limit, offset, setPage, setLimit, getParam, setParam, setParams } = usePagination({
@@ -136,10 +137,28 @@ export function RunsPage() {
   // Show URL-specified run if no run is selected
   const displayRun = selectedRun || urlRun || null
 
+  // Scroll to and highlight the selected run
+  useEffect(() => {
+    const runId = urlRunId || selectedRun?.id
+    if (runId && runs) {
+      // Small delay to ensure the row is rendered
+      const timer = setTimeout(() => {
+        const runEl = runRefs.current.get(runId)
+        if (runEl) {
+          runEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          setHighlightRunId(runId)
+          // Remove highlight after animation
+          setTimeout(() => setHighlightRunId(null), 2000)
+        }
+      }, 100)
+      return () => clearTimeout(timer)
+    }
+  }, [urlRunId, selectedRun?.id, runs])
+
   // Fetch events for the selected run
   const { data: runEvents, isLoading: eventsLoading } = useQuery({
-    queryKey: ['run', displayRun?.id, 'events', showTokens],
-    queryFn: () => api.runs.events(displayRun!.id, showTokens),
+    queryKey: ['run', displayRun?.id, 'events'],
+    queryFn: () => api.runs.events(displayRun!.id),
     enabled: !!displayRun?.id,
     // Auto-refresh for active runs
     refetchInterval: displayRun?.status === 'running' || displayRun?.status === 'queued' ? 2000 : false,
@@ -261,11 +280,19 @@ export function RunsPage() {
                           )
                         : null
 
+                    const isHighlighted = highlightRunId === run.id
+                    const isSelected = displayRun?.id === run.id
+
                     return (
                       <tr
                         key={run.id}
-                        className={`border-b border-border hover:bg-muted/50 cursor-pointer ${
-                          displayRun?.id === run.id ? 'bg-muted/50' : ''
+                        ref={(el) => {
+                          if (el) runRefs.current.set(run.id, el)
+                        }}
+                        className={`border-b border-border hover:bg-muted/50 cursor-pointer transition-all duration-500 ${
+                          isSelected ? 'bg-muted/50' : ''
+                        } ${
+                          isHighlighted ? 'ring-2 ring-primary ring-inset bg-primary/10 animate-pulse' : ''
                         }`}
                         onClick={() => {
                           setSelectedRun(run)
@@ -428,8 +455,6 @@ export function RunsPage() {
               <EventTimeline
                 events={runEvents || []}
                 isLoading={eventsLoading}
-                showTokens={showTokens}
-                onToggleTokens={setShowTokens}
               />
             </div>
           </CardContent>

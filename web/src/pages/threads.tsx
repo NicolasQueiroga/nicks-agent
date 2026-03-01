@@ -53,16 +53,17 @@ function RunStatusBadge({ run, onViewEvents }: { run: Run; onViewEvents: () => v
         e.stopPropagation()
         onViewEvents()
       }}
-      className={`mt-2 inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs ${config.bgColor} hover:opacity-80 transition-opacity`}
+      className={`mt-2 inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs ${config.bgColor} hover:opacity-80 transition-opacity`}
     >
       <StatusIcon className={`h-3 w-3 ${config.color} ${run.status === 'running' ? 'animate-spin' : ''}`} />
-      <span className={config.color}>{config.label}</span>
+      <span className={`${config.color} font-medium`}>{config.label}</span>
       {duration && (
         <>
           <span className="text-muted-foreground">·</span>
           <span className="text-muted-foreground">{duration}s</span>
         </>
       )}
+      <span className="text-muted-foreground ml-1">view events</span>
       <ArrowRight className="h-3 w-3 text-muted-foreground" />
     </button>
   )
@@ -127,13 +128,32 @@ export function ThreadsPage() {
   // Map message IDs to their runs
   // We show run status on USER messages (they trigger the run)
   // A run's metadata contains trigger_message_id pointing to the user message
+  // Fallback: if no trigger_message_id, match runs to user messages by creation order
   const messageRunMap = new Map<string, Run>()
   if (threadRuns && messages) {
+    // First, try to map using trigger_message_id
+    const mappedRunIds = new Set<string>()
     threadRuns.forEach((run) => {
       const triggerId = run.metadata?.trigger_message_id as string | undefined
       if (triggerId) {
-        // Map the trigger (user) message to its run
         messageRunMap.set(triggerId, run)
+        mappedRunIds.add(run.id)
+      }
+    })
+    
+    // Fallback: for runs without trigger_message_id, match by time order
+    const unmappedRuns = threadRuns
+      .filter((run) => !mappedRunIds.has(run.id))
+      .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+    
+    const userMessages = messages
+      .filter((m) => m.role === 'user' && !messageRunMap.has(m.id))
+      .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+    
+    // Match runs to user messages by order
+    unmappedRuns.forEach((run, index) => {
+      if (index < userMessages.length) {
+        messageRunMap.set(userMessages[index].id, run)
       }
     })
   }
@@ -380,18 +400,13 @@ export function ThreadsPage() {
                           </Button>
                         </div>
                         <p className="whitespace-pre-wrap text-sm">{message.content}</p>
-                        <div className="mt-1 flex items-center justify-between">
-                          <p className="font-mono text-xs opacity-50">
-                            {message.id.slice(0, 8)}
-                          </p>
-                          {/* Show run status for messages that triggered a run */}
-                          {messageRunMap.get(message.id) && (
-                            <RunStatusBadge
-                              run={messageRunMap.get(message.id)!}
-                              onViewEvents={() => navigate(`/runs?run=${messageRunMap.get(message.id)!.id}`)}
-                            />
-                          )}
-                        </div>
+                        {/* Show run status for user messages that triggered a run */}
+                        {messageRunMap.get(message.id) && (
+                          <RunStatusBadge
+                            run={messageRunMap.get(message.id)!}
+                            onViewEvents={() => navigate(`/runs?run=${messageRunMap.get(message.id)!.id}`)}
+                          />
+                        )}
                       </div>
                     </div>
                   ))}

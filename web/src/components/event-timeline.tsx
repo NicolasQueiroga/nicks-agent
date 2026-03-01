@@ -20,8 +20,6 @@ import type { RunEvent } from '@/types/api'
 interface EventTimelineProps {
   events: RunEvent[]
   isLoading?: boolean
-  showTokens?: boolean
-  onToggleTokens?: (show: boolean) => void
 }
 
 // Event type configuration
@@ -252,25 +250,18 @@ function EventNode({ event, baseTime, isLast, forceExpanded }: EventNodeProps) {
 export function EventTimeline({
   events,
   isLoading,
-  showTokens = false,
-  onToggleTokens,
 }: EventTimelineProps) {
   const [expandAll, setExpandAll] = useState(false)
   const [filterType, setFilterType] = useState<string | null>(null)
 
-  // Get unique event types for filter (excluding tokens if not shown)
+  // Get unique event types for filter
   const eventTypes = [...new Set(events.map((e) => e.type))]
-    .filter((t) => showTokens || t !== 'assistant.token')
 
   // Filter events
   const filteredEvents = events.filter((e) => {
     if (filterType && e.type !== filterType) return false
-    if (!showTokens && e.type === 'assistant.token') return false
     return true
   })
-
-  // Count tokens for display
-  const tokenCount = events.filter((e) => e.type === 'assistant.token').length
 
   // Get base time for relative timestamps
   const baseTime = events.length > 0 ? events[0].created_at : undefined
@@ -323,16 +314,6 @@ export function EventTimeline({
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {onToggleTokens && tokenCount > 0 && (
-            <Button
-              variant={showTokens ? 'default' : 'outline'}
-              size="sm"
-              onClick={() => onToggleTokens(!showTokens)}
-              className="text-xs"
-            >
-              {showTokens ? `Hide Tokens (${tokenCount})` : `Show Tokens (${tokenCount})`}
-            </Button>
-          )}
           <Button
             variant="outline"
             size="sm"
@@ -365,7 +346,6 @@ export function EventTimeline({
         <span>
           {filteredEvents.length} event{filteredEvents.length !== 1 ? 's' : ''}
           {filterType && ` (filtered by ${filterType})`}
-          {showTokens && tokenCount > 0 && ` · ${tokenCount} tokens`}
         </span>
         {baseTime && filteredEvents.length > 0 && (
           <span>
