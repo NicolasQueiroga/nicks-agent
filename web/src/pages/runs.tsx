@@ -131,42 +131,23 @@ export function RunsPage() {
     refetch()
   }
 
-  const jumpToChat = async (run: Run) => {
-    try {
-      // Fetch run details to get user info and output message
-      const details = await api.runs.details(run.id)
-      
-      if (details.user) {
-        const params = new URLSearchParams()
-        params.set('user', details.user.id)
-        params.set('thread', run.thread_id)
-        
-        // Use output_message.id (the assistant message) for highlighting
-        // This is the message that should be highlighted when viewing the run
-        if (details.output_message?.id) {
-          params.set('message', details.output_message.id)
-        } else {
-          // Fallback: use message_id from run metadata (same as output_message.id)
-          const metadata = run.metadata || run.metadata_
-          const msgId = metadata?.message_id as string | undefined
-          if (msgId) {
-            params.set('message', msgId)
-          }
-        }
-        
-        navigate(`/users?${params.toString()}`)
-      } else {
-        // No user context - try to navigate with thread only
-        // This can happen for orphaned runs
-        const params = new URLSearchParams()
-        params.set('thread', run.thread_id)
-        navigate(`/users?${params.toString()}`)
-      }
-    } catch (error) {
-      console.error('Failed to fetch run details:', error)
-      // Fallback: navigate to thread without message highlight
-      navigate(`/users?thread=${run.thread_id}`)
+  const jumpToChat = (run: Run) => {
+    // Navigate immediately using data from run object (no async fetch needed)
+    const params = new URLSearchParams()
+    
+    if (run.user_id) {
+      params.set('user', run.user_id)
     }
+    params.set('thread', run.thread_id)
+    
+    // Use message_id from metadata for highlighting the assistant message
+    const metadata = run.metadata || run.metadata_
+    const msgId = metadata?.message_id as string | undefined
+    if (msgId) {
+      params.set('message', msgId)
+    }
+    
+    navigate(`/users?${params.toString()}`)
   }
 
   const currentTimeLabel = TIME_RANGES.find((t) => t.value === timeRange)?.label || 'All time'

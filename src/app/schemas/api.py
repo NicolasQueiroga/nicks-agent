@@ -136,6 +136,7 @@ class RunResponse(BaseSchema):
 
     id: str
     thread_id: str
+    user_id: str | None = None  # Added for efficient navigation
     status: str
     created_at: datetime
     started_at: datetime | None = None

@@ -39,6 +39,7 @@ export interface Message {
 export interface Run {
   id: string
   thread_id: string
+  user_id: string | null  // Added for efficient navigation
   status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
   created_at: string
   started_at: string | null

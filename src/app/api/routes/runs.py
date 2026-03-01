@@ -73,11 +73,16 @@ async def _verify_run_access(
     return run
 
 
-def _build_run_response(run: Run) -> RunResponse:
+def _build_run_response(run: Run, user_id: str | None = None) -> RunResponse:
     """Build a RunResponse from a Run model."""
+    # Get user_id from thread if available and not provided
+    if user_id is None and run.thread is not None:
+        user_id = run.thread.user_id
+    
     return RunResponse(
         id=run.id,
         thread_id=run.thread_id,
+        user_id=user_id,
         status=run.status,
         created_at=run.created_at,
         started_at=run.started_at,
