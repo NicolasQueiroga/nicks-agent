@@ -824,7 +824,7 @@ export function UsersPage() {
               ref={chatContainerRef}
               className="flex-1 overflow-auto p-6 bg-gradient-to-b from-background to-muted/20"
             >
-              {messagesLoading && messagePage === 1 ? (
+              {(messagesLoading || (messagePage === 1 && allMessages.length === 0 && !messagesError)) ? (
                 <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-3">
                   <Loader2 className="h-8 w-8 animate-spin" />
                   <p>Loading conversation...</p>
@@ -834,7 +834,7 @@ export function UsersPage() {
                   <AlertCircle className="h-12 w-12 opacity-50" />
                   <p>Failed to load messages</p>
                 </div>
-              ) : allMessages.length === 0 ? (
+              ) : allMessages.length === 0 && threadMessages?.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-3">
                   <MessageSquare className="h-12 w-12 opacity-20" />
                   <p>No messages in this thread yet.</p>
