@@ -130,7 +130,7 @@ export function RunsPage() {
 
   const jumpToChat = async (run: Run) => {
     try {
-      // Fetch run details to get user info
+      // Fetch run details to get user info and output message
       const details = await api.runs.details(run.id)
       
       if (details.user) {
@@ -138,23 +138,30 @@ export function RunsPage() {
         params.set('user', details.user.id)
         params.set('thread', run.thread_id)
         
-        // Use trigger_message_id if available, otherwise try to find the output message
-        const messageId = (run.metadata?.trigger_message_id as string) || 
-                         (details.output_message?.id)
-        if (messageId) {
-          params.set('message', messageId)
+        // Use output_message.id (the assistant message) for highlighting
+        // This is the message that should be highlighted when viewing the run
+        if (details.output_message?.id) {
+          params.set('message', details.output_message.id)
+        } else {
+          // Fallback: use message_id from run metadata (same as output_message.id)
+          const metadata = run.metadata || run.metadata_
+          const msgId = metadata?.message_id as string | undefined
+          if (msgId) {
+            params.set('message', msgId)
+          }
         }
         
         navigate(`/users?${params.toString()}`)
       } else {
-        // Fallback: just go to thread without user context
+        // No user context - try to navigate with thread only
+        // This can happen for orphaned runs
         const params = new URLSearchParams()
         params.set('thread', run.thread_id)
         navigate(`/users?${params.toString()}`)
       }
     } catch (error) {
       console.error('Failed to fetch run details:', error)
-      // Fallback navigation
+      // Fallback: navigate to thread without message highlight
       navigate(`/users?thread=${run.thread_id}`)
     }
   }
