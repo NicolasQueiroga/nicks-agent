@@ -41,7 +41,7 @@ Here’s the updated **production-heavyweight TODO**, with the **ephemeral sandb
 
   * [x] retry count metadata
   * [x] backoff rules
-  * [ ] “retry run” endpoint
+  * [x] “retry run” endpoint (`POST /v1/runs/{id}/retry`)
 
 ---
 
@@ -68,31 +68,37 @@ Here’s the updated **production-heavyweight TODO**, with the **ephemeral sandb
 **Pending:**
 * [ ] Slash commands, file/image/audio upload
 * [ ] Settings page for LLM provider config
-* [ ] Promote/demote admin UI
+* [x] Promote/demote admin UI
 
 See `web/TODO.md` for detailed frontend roadmap.
 
 ---
 
-## Phase 3 — Celery migration (API thin, workers do the work)
+## Phase 3 — Celery migration (API thin, workers do the work) ✅
 
 **Replace in-process asyncio background generation with Celery tasks.**
 
-* [ ] Celery setup (Redis broker; results optional)
-* [ ] Task: `generate_run(run_id)`
+* [x] Celery setup (Redis broker; results optional)
+* [x] Task: `generate_run(run_id)`
 
-  * [ ] updates run status
-  * [ ] emits token events to Redis stream
-  * [ ] persists assistant message to Postgres
-* [ ] API responsibilities:
+  * [x] updates run status
+  * [x] emits token events to Redis stream
+  * [x] persists assistant message to Postgres
+* [x] API responsibilities:
 
-  * [ ] enqueue Celery task
-  * [ ] SSE streams from Redis stream
-* [ ] Worker reliability:
+  * [x] enqueue Celery task
+  * [x] SSE streams from Redis stream
+* [x] Worker reliability:
 
-  * [ ] retries/backoff
+  * [x] retries/backoff
   * [ ] dead-letter strategy (or failed state + alert)
-  * [ ] task time limits (hard + soft)
+  * [x] task time limits (hard + soft)
+
+**Notes:**
+- Toggle with `USE_CELERY=true` environment variable
+- Worker: `make worker` or `docker compose --profile worker up`
+- Beat scheduler: `make beat` or `docker compose --profile beat up`
+- Monitoring: `make flower` (port 5555)
 
 ---
 
