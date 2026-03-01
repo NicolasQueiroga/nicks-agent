@@ -19,6 +19,8 @@ import {
   Link2,
   Users,
   Loader2,
+  AlertCircle,
+  ChevronUp,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -30,7 +32,10 @@ import { Pagination } from '@/components/ui/pagination'
 import { ChatMessage } from '@/components/chat-message'
 import { usePagination } from '@/hooks/usePagination'
 import { api } from '@/api/client'
-import type { User, Thread, Run } from '@/types/api'
+import type { User, Thread, Run, Message } from '@/types/api'
+
+// Message pagination settings
+const MESSAGES_PER_PAGE = 50
 
 export function UsersPage() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -41,7 +46,11 @@ export function UsersPage() {
   const [confirmPromote, setConfirmPromote] = useState<User | null>(null)
   const [confirmDemote, setConfirmDemote] = useState<User | null>(null)
   const [highlightMessageId, setHighlightMessageId] = useState<string | null>(null)
+  const [messagePage, setMessagePage] = useState(1)
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  const [allMessages, setAllMessages] = useState<Message[]>([])
   const messageRefs = useRef<Map<string, HTMLDivElement>>(new Map())
+  const chatContainerRef = useRef<HTMLDivElement>(null)
   const queryClient = useQueryClient()
 
   const { page, limit, offset, setPage, setLimit } = usePagination({ defaultLimit: 20 })
@@ -51,102 +60,169 @@ export function UsersPage() {
   const selectedThreadId = searchParams.get('thread')
   const highlightMessage = searchParams.get('message')
 
-  // Fetch users
+  // Fetch users with error handling
   const { data: usersCount } = useQuery({
     queryKey: ['users', 'count'],
     queryFn: api.users.count,
     placeholderData: keepPreviousData,
+    retry: 2,
   })
 
-  const { data: users, isLoading: usersLoading } = useQuery({
+  const { data: users, isLoading: usersLoading, error: usersError } = useQuery({
     queryKey: ['users', limit, offset],
     queryFn: () => api.users.list({ limit, offset }),
     placeholderData: keepPreviousData,
+    retry: 2,
   })
 
   // Fetch selected user
-  const { data: selectedUser } = useQuery({
+  const { data: selectedUser, error: userError } = useQuery({
     queryKey: ['user', selectedUserId],
     queryFn: () => api.users.get(selectedUserId!),
     enabled: !!selectedUserId,
+    retry: 2,
   })
 
-  // Fetch threads for selected user
-  const { data: userThreads, isLoading: threadsLoading } = useQuery({
+  // Fetch threads for selected user with pagination
+  const { data: userThreads, isLoading: threadsLoading, error: threadsError } = useQuery({
     queryKey: ['threads', 'user', selectedUserId],
     queryFn: () => api.threads.list({ user_id: selectedUserId!, limit: 50 }),
     enabled: !!selectedUserId,
+    retry: 2,
   })
 
-  // Fetch messages for selected thread
-  const { data: threadMessages, isLoading: messagesLoading } = useQuery({
-    queryKey: ['messages', selectedThreadId],
-    queryFn: () => api.messages.list(selectedThreadId!, 100, 0),
+  // Fetch initial messages for selected thread (paginated)
+  const { 
+    data: threadMessages, 
+    isLoading: messagesLoading,
+    error: messagesError,
+  } = useQuery({
+    queryKey: ['messages', selectedThreadId, messagePage],
+    queryFn: () => api.messages.list(
+      selectedThreadId!, 
+      MESSAGES_PER_PAGE, 
+      (messagePage - 1) * MESSAGES_PER_PAGE
+    ),
     enabled: !!selectedThreadId,
+    retry: 2,
   })
+
+  // Accumulate messages when loading more
+  useEffect(() => {
+    if (threadMessages) {
+      if (messagePage === 1) {
+        setAllMessages(threadMessages)
+      } else {
+        // Prepend older messages
+        setAllMessages((prev) => {
+          const existingIds = new Set(prev.map((m) => m.id))
+          const newMessages = threadMessages.filter((m) => !existingIds.has(m.id))
+          return [...newMessages, ...prev]
+        })
+        setLoadingOlder(false)
+      }
+    }
+  }, [threadMessages, messagePage])
+
+  // Reset messages when thread changes
+  useEffect(() => {
+    setAllMessages([])
+    setMessagePage(1)
+  }, [selectedThreadId])
 
   // Fetch runs for selected thread (to map to messages)
-  const { data: threadRuns } = useQuery({
+  const { data: threadRuns, error: runsError } = useQuery({
     queryKey: ['runs', 'thread', selectedThreadId],
-    queryFn: () => api.runs.list({ thread_id: selectedThreadId!, limit: 100 }),
+    queryFn: () => api.runs.list({ thread_id: selectedThreadId!, limit: 200 }),
     enabled: !!selectedThreadId,
+    retry: 2,
   })
 
-  // Map assistant messages to their runs
-  // Method 1: Assistant message has run_id in its metadata
-  // Method 2: Run has trigger_message_id pointing to the preceding user message
+  // Map assistant messages to their runs - FIXED ORDER
   const messageRunMap = new Map<string, Run>()
-  if (threadRuns && threadMessages) {
-    // Create a map of run_id -> run for quick lookup
-    const runById = new Map(threadRuns.map((run) => [run.id, run]))
-    
-    // First pass: Check if assistant messages have run_id in metadata
-    threadMessages.forEach((msg) => {
-      if (msg.role === 'assistant' && msg.metadata?.run_id) {
-        const run = runById.get(msg.metadata.run_id as string)
-        if (run) {
-          messageRunMap.set(msg.id, run)
-        }
-      }
-    })
-    
-    // Second pass: For runs with trigger_message_id, find the following assistant message
+  if (threadRuns && allMessages.length > 0) {
+    // Build a map of message_id -> run using run metadata
     threadRuns.forEach((run) => {
+      // Primary: Check if run has output_message_id in metadata
+      const outputMsgId = run.metadata?.output_message_id as string | undefined
+      if (outputMsgId) {
+        messageRunMap.set(outputMsgId, run)
+        return
+      }
+      
+      // Secondary: Check trigger_message_id and find the next assistant message
       const triggerId = run.metadata?.trigger_message_id as string | undefined
       if (triggerId) {
-        const triggerIndex = threadMessages.findIndex((m) => m.id === triggerId)
+        const triggerIndex = allMessages.findIndex((m) => m.id === triggerId)
         if (triggerIndex !== -1) {
           // Find the next assistant message after the trigger
-          for (let i = triggerIndex + 1; i < threadMessages.length; i++) {
-            const nextMsg = threadMessages[i]
-            if (nextMsg.role === 'assistant' && !messageRunMap.has(nextMsg.id)) {
-              messageRunMap.set(nextMsg.id, run)
+          for (let i = triggerIndex + 1; i < allMessages.length; i++) {
+            const nextMsg = allMessages[i]
+            if (nextMsg.role === 'assistant') {
+              // Only map if not already mapped
+              if (!messageRunMap.has(nextMsg.id)) {
+                messageRunMap.set(nextMsg.id, run)
+              }
               break
             }
           }
         }
       }
     })
+    
+    // Fallback: Check message metadata for run_id
+    allMessages.forEach((msg) => {
+      if (msg.role === 'assistant' && msg.metadata?.run_id && !messageRunMap.has(msg.id)) {
+        const run = threadRuns.find((r) => r.id === msg.metadata?.run_id)
+        if (run) {
+          messageRunMap.set(msg.id, run)
+        }
+      }
+    })
   }
 
   const totalPages = Math.ceil((usersCount?.count || 0) / limit)
+  const hasMoreMessages = threadMessages?.length === MESSAGES_PER_PAGE
 
-  // Handle URL-based message highlighting
+  // Handle URL-based message highlighting with scroll
   useEffect(() => {
-    if (highlightMessage && threadMessages) {
-      setHighlightMessageId(highlightMessage)
-      const timer = setTimeout(() => {
-        setHighlightMessageId(null)
-        // Remove from URL
-        setSearchParams((prev) => {
-          const next = new URLSearchParams(prev)
-          next.delete('message')
-          return next
-        })
-      }, 2000)
-      return () => clearTimeout(timer)
+    if (highlightMessage && allMessages.length > 0) {
+      // Check if message exists in current messages
+      const messageExists = allMessages.some((m) => m.id === highlightMessage)
+      
+      if (messageExists) {
+        setHighlightMessageId(highlightMessage)
+        
+        // Scroll to the message after a short delay to ensure rendering
+        setTimeout(() => {
+          const messageEl = messageRefs.current.get(highlightMessage)
+          if (messageEl) {
+            messageEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          }
+        }, 100)
+        
+        // Remove highlight after animation
+        const timer = setTimeout(() => {
+          setHighlightMessageId(null)
+          setSearchParams((prev) => {
+            const next = new URLSearchParams(prev)
+            next.delete('message')
+            return next
+          })
+        }, 3000)
+        
+        return () => clearTimeout(timer)
+      }
     }
-  }, [highlightMessage, threadMessages, setSearchParams])
+  }, [highlightMessage, allMessages, setSearchParams])
+
+  // Load older messages
+  const loadOlderMessages = () => {
+    if (!loadingOlder && hasMoreMessages) {
+      setLoadingOlder(true)
+      setMessagePage((prev) => prev + 1)
+    }
+  }
 
   // Mutations
   const createMutation = useMutation({
@@ -244,6 +320,8 @@ export function UsersPage() {
       }
       return next
     })
+    setMessagePage(1)
+    setAllMessages([])
   }
 
   const copyLink = (params: Record<string, string>) => {
@@ -272,6 +350,9 @@ export function UsersPage() {
       label: selectedThread.title || 'Main Thread',
     })
   }
+
+  // Error display helper
+  const hasError = usersError || userError || threadsError || messagesError || runsError
 
   return (
     <div className="h-full flex flex-col">
@@ -306,7 +387,7 @@ export function UsersPage() {
           </h1>
           <p className="text-muted-foreground">
             {selectedThread
-              ? `${threadMessages?.length || 0} messages`
+              ? `${allMessages.length} messages loaded`
               : selectedUser
               ? `${userThreads?.length || 0} threads`
               : `${usersCount?.count || 0} users`}
@@ -327,6 +408,26 @@ export function UsersPage() {
           )}
         </div>
       </div>
+
+      {/* Error Display */}
+      {hasError && (
+        <Card className="mb-6 border-red-500/50 bg-red-500/10">
+          <CardContent className="pt-6">
+            <div className="flex items-center gap-2 text-red-500">
+              <AlertCircle className="h-5 w-5" />
+              <span>Error loading data. Please try refreshing the page.</span>
+              <Button 
+                variant="outline" 
+                size="sm" 
+                onClick={() => window.location.reload()}
+                className="ml-auto"
+              >
+                Refresh
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* New API Key Display */}
       {newUserKey && (
@@ -412,7 +513,15 @@ export function UsersPage() {
                   {usersLoading ? (
                     <tr>
                       <td colSpan={5} className="px-6 py-8 text-center text-muted-foreground">
+                        <Loader2 className="h-6 w-6 animate-spin mx-auto mb-2" />
                         Loading users...
+                      </td>
+                    </tr>
+                  ) : usersError ? (
+                    <tr>
+                      <td colSpan={5} className="px-6 py-8 text-center text-red-500">
+                        <AlertCircle className="h-6 w-6 mx-auto mb-2" />
+                        Failed to load users. Please refresh.
                       </td>
                     </tr>
                   ) : users?.length === 0 ? (
@@ -516,7 +625,13 @@ export function UsersPage() {
               <CardContent className="p-0 overflow-auto" style={{ maxHeight: 'calc(100% - 80px)' }}>
                 {threadsLoading ? (
                   <div className="px-6 py-8 text-center text-muted-foreground">
+                    <Loader2 className="h-6 w-6 animate-spin mx-auto mb-2" />
                     Loading threads...
+                  </div>
+                ) : threadsError ? (
+                  <div className="px-6 py-8 text-center text-red-500">
+                    <AlertCircle className="h-6 w-6 mx-auto mb-2" />
+                    Failed to load threads.
                   </div>
                 ) : userThreads?.length === 0 ? (
                   <div className="px-6 py-8 text-center text-muted-foreground">
@@ -674,8 +789,7 @@ export function UsersPage() {
                       )}
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      {threadMessages?.length || 0} messages · 
-                      {threadRuns?.length || 0} runs
+                      {allMessages.length} messages · {threadRuns?.length || 0} runs
                     </p>
                   </div>
                 </div>
@@ -693,20 +807,52 @@ export function UsersPage() {
             </div>
 
             {/* Chat Messages */}
-            <div className="flex-1 overflow-auto p-6 bg-gradient-to-b from-background to-muted/20">
-              {messagesLoading ? (
+            <div 
+              ref={chatContainerRef}
+              className="flex-1 overflow-auto p-6 bg-gradient-to-b from-background to-muted/20"
+            >
+              {messagesLoading && messagePage === 1 ? (
                 <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-3">
                   <Loader2 className="h-8 w-8 animate-spin" />
                   <p>Loading conversation...</p>
                 </div>
-              ) : threadMessages?.length === 0 ? (
+              ) : messagesError ? (
+                <div className="flex flex-col items-center justify-center h-full text-red-500 gap-3">
+                  <AlertCircle className="h-12 w-12 opacity-50" />
+                  <p>Failed to load messages</p>
+                </div>
+              ) : allMessages.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-3">
                   <MessageSquare className="h-12 w-12 opacity-20" />
                   <p>No messages in this thread yet.</p>
                 </div>
               ) : (
                 <div className="space-y-8 max-w-4xl mx-auto">
-                  {threadMessages?.map((message) => (
+                  {/* Load More Button */}
+                  {hasMoreMessages && (
+                    <div className="flex justify-center">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={loadOlderMessages}
+                        disabled={loadingOlder}
+                      >
+                        {loadingOlder ? (
+                          <>
+                            <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                            Loading...
+                          </>
+                        ) : (
+                          <>
+                            <ChevronUp className="h-4 w-4 mr-2" />
+                            Load older messages
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  )}
+                  
+                  {allMessages.map((message) => (
                     <div
                       key={message.id}
                       ref={(el) => {

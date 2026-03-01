@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime
+from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
@@ -107,6 +108,90 @@ def calculate_retry_delay(retry_count: int) -> float:
     return min(delay, settings.run_retry_max_delay_seconds)
 
 
+@router.get("/stats")
+async def get_run_stats(
+    db: DbSession,
+    api_key: ApiKey,
+    user: CurrentUser,
+    user_id: str | None = None,
+    created_after: datetime | None = None,
+    created_before: datetime | None = None,
+) -> dict[str, Any]:
+    """
+    Get run statistics with counts by status.
+
+    Efficient single query for dashboard stats.
+
+    Args:
+        db: Database session
+        api_key: API key
+        user: The current user (or None for admin)
+        user_id: Filter by user ID (admin only)
+        created_after: Only count runs created after this time
+        created_before: Only count runs created before this time
+
+    Returns:
+        Statistics with total count and breakdown by status
+    """
+    from sqlalchemy import case, func
+
+    from app.db.models import Thread
+
+    # Base query with conditional counts per status
+    query = select(
+        func.count(Run.id).label("total"),
+        func.count(case((Run.status == "queued", 1))).label("queued"),
+        func.count(case((Run.status == "running", 1))).label("running"),
+        func.count(case((Run.status == "completed", 1))).label("completed"),
+        func.count(case((Run.status == "failed", 1))).label("failed"),
+        func.count(case((Run.status == "cancelled", 1))).label("cancelled"),
+        func.avg(
+            case(
+                (
+                    Run.started_at.is_not(None) & Run.finished_at.is_not(None),
+                    func.extract("epoch", Run.finished_at - Run.started_at) * 1000,
+                )
+            )
+        ).label("avg_duration_ms"),
+    ).where(Run.deleted_at.is_(None))
+
+    # Time filters
+    if created_after:
+        query = query.where(Run.created_at >= created_after)
+    if created_before:
+        query = query.where(Run.created_at <= created_before)
+
+    # User filtering
+    needs_join = user_id or not is_admin_key(api_key)
+    if needs_join:
+        query = query.join(Thread, Run.thread_id == Thread.id)
+        if user_id:
+            query = query.where(Thread.user_id == user_id)
+        elif not is_admin_key(api_key):
+            if user is None:
+                return {
+                    "total": 0,
+                    "by_status": {"queued": 0, "running": 0, "completed": 0, "failed": 0, "cancelled": 0},
+                    "avg_duration_ms": None,
+                }
+            query = query.where(Thread.user_id == user.id)
+
+    result = await db.execute(query)
+    row = result.one()
+
+    return {
+        "total": row.total or 0,
+        "by_status": {
+            "queued": row.queued or 0,
+            "running": row.running or 0,
+            "completed": row.completed or 0,
+            "failed": row.failed or 0,
+            "cancelled": row.cancelled or 0,
+        },
+        "avg_duration_ms": round(row.avg_duration_ms, 2) if row.avg_duration_ms else None,
+    }
+
+
 @router.get("/count")
 async def count_runs(
     db: DbSession,
@@ -115,6 +200,8 @@ async def count_runs(
     status: str | None = None,
     thread_id: str | None = None,
     user_id: str | None = None,
+    created_after: datetime | None = None,
+    created_before: datetime | None = None,
 ) -> dict[str, int]:
     """Count total runs with optional filters."""
     from sqlalchemy import func
@@ -127,6 +214,10 @@ async def count_runs(
         query = query.where(Run.status == status)
     if thread_id:
         query = query.where(Run.thread_id == thread_id)
+    if created_after:
+        query = query.where(Run.created_at >= created_after)
+    if created_before:
+        query = query.where(Run.created_at <= created_before)
 
     # Join Thread for user filtering
     needs_join = user_id or not is_admin_key(api_key)
@@ -153,6 +244,8 @@ async def list_runs(
     status: str | None = None,
     thread_id: str | None = None,
     user_id: str | None = None,
+    created_after: datetime | None = None,
+    created_before: datetime | None = None,
     limit: int = 50,
     offset: int = 0,
 ) -> list[RunResponse]:
@@ -168,6 +261,8 @@ async def list_runs(
         status: Filter by status (queued, running, completed, failed, cancelled)
         thread_id: Filter by thread ID
         user_id: Filter by user ID (admin only)
+        created_after: Only return runs created after this time
+        created_before: Only return runs created before this time
         limit: Max results (default 50, max 100)
         offset: Pagination offset
 
@@ -196,6 +291,10 @@ async def list_runs(
         query = query.where(Run.status == status)
     if thread_id:
         query = query.where(Run.thread_id == thread_id)
+    if created_after:
+        query = query.where(Run.created_at >= created_after)
+    if created_before:
+        query = query.where(Run.created_at <= created_before)
 
     # User filtering
     needs_join = user_id or not is_admin_key(api_key)

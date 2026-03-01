@@ -132,7 +132,9 @@ export function ChatMessage({
   isHighlighted = false,
   onCopyLink,
 }: ChatMessageProps) {
-  const [showRunDetails, setShowRunDetails] = useState(false)
+  // Smart default: auto-expand failed/cancelled runs
+  const shouldAutoExpand = run?.status === 'failed' || run?.status === 'cancelled'
+  const [showRunDetails, setShowRunDetails] = useState(shouldAutoExpand)
   const messageRef = useRef<HTMLDivElement>(null)
   const queryClient = useQueryClient()
 
