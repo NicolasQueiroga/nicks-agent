@@ -1,6 +1,5 @@
 """Run endpoints with SSE streaming."""
 
-import asyncio
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -11,7 +10,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
 from app.api.deps import ApiKey, CurrentUser, DbSession
-from app.core.config import settings
 from app.core.json import json_dumps
 from app.core.logging import get_logger
 from app.core.security import is_admin_key
@@ -78,7 +76,7 @@ def _build_run_response(run: Run, user_id: str | None = None) -> RunResponse:
     # Get user_id from thread if available and not provided
     if user_id is None and run.thread is not None:
         user_id = run.thread.user_id
-    
+
     return RunResponse(
         id=run.id,
         thread_id=run.thread_id,
@@ -94,23 +92,6 @@ def _build_run_response(run: Run, user_id: str | None = None) -> RunResponse:
         metadata=run.metadata_,
     )
 
-
-def calculate_retry_delay(retry_count: int) -> float:
-    """
-    Calculate delay for retry using exponential backoff.
-
-    Formula: min(base * (exponential_base ^ retry_count), max_delay)
-
-    Args:
-        retry_count: Current retry attempt (0-indexed)
-
-    Returns:
-        Delay in seconds
-    """
-    delay = settings.run_retry_base_delay_seconds * (
-        settings.run_retry_exponential_base**retry_count
-    )
-    return min(delay, settings.run_retry_max_delay_seconds)
 
 
 @router.get("/stats")
@@ -379,7 +360,7 @@ async def get_run_details(
     Raises:
         HTTPException: If run not found or unauthorized
     """
-    from app.db.models import Thread, User
+    from app.db.models import Thread
 
     # Verify access and get run with thread
     run = await _verify_run_access(db, run_id, api_key, user)
@@ -417,6 +398,47 @@ async def get_run_details(
     )
     events = events_result.scalars().all()
 
+    # Build user response with null guard
+    user_response = None
+    if thread_user is not None:
+        user_response = UserResponse(
+            id=thread_user.id,
+            phone_number=thread_user.phone_number,
+            email=thread_user.email,
+            display_name=thread_user.display_name,
+            timezone=thread_user.timezone,
+            is_active=thread_user.is_active,
+            is_admin=thread_user.is_admin,
+            created_at=thread_user.created_at,
+            updated_at=thread_user.updated_at,
+            last_seen_at=thread_user.last_seen_at,
+        )
+
+    # Build message responses with null guards
+    input_msg_response = None
+    if input_message is not None:
+        input_msg_response = MessageResponse(
+            id=input_message.id,
+            thread_id=input_message.thread_id,
+            role=input_message.role,
+            content=input_message.content,
+            status=input_message.status,
+            created_at=input_message.created_at,
+            metadata=input_message.metadata_,
+        )
+
+    output_msg_response = None
+    if output_message is not None:
+        output_msg_response = MessageResponse(
+            id=output_message.id,
+            thread_id=output_message.thread_id,
+            role=output_message.role,
+            content=output_message.content,
+            status=output_message.status,
+            created_at=output_message.created_at,
+            metadata=output_message.metadata_,
+        )
+
     return RunDetailResponse(
         id=run.id,
         thread_id=run.thread_id,
@@ -429,42 +451,9 @@ async def get_run_details(
         max_retries=run.max_retries,
         original_run_id=run.original_run_id,
         metadata=run.metadata_,
-        user=UserResponse(
-            id=thread_user.id,
-            phone_number=thread_user.phone_number,
-            email=thread_user.email,
-            display_name=thread_user.display_name,
-            timezone=thread_user.timezone,
-            is_active=thread_user.is_active,
-            is_admin=thread_user.is_admin,
-            created_at=thread_user.created_at,
-            updated_at=thread_user.updated_at,
-            last_seen_at=thread_user.last_seen_at,
-        )
-        if thread_user
-        else None,
-        input_message=MessageResponse(
-            id=input_message.id,
-            thread_id=input_message.thread_id,
-            role=input_message.role,
-            content=input_message.content,
-            status=input_message.status,
-            created_at=input_message.created_at,
-            metadata=input_message.metadata_,
-        )
-        if input_message
-        else None,
-        output_message=MessageResponse(
-            id=output_message.id,
-            thread_id=output_message.thread_id,
-            role=output_message.role,
-            content=output_message.content,
-            status=output_message.status,
-            created_at=output_message.created_at,
-            metadata=output_message.metadata_,
-        )
-        if output_message
-        else None,
+        user=user_response,
+        input_message=input_msg_response,
+        output_message=output_msg_response,
         events=[
             RunEventResponse(
                 id=event.id,
@@ -588,22 +577,14 @@ async def retry_run(
             detail="No user message found to retry.",
         )
 
-    # Calculate backoff delay
-    delay = calculate_retry_delay(current_retry_count)
-
     logger.info(
         "run_retry_scheduled",
         original_run_id=original_id,
         failed_run_id=run_id,
         retry_count=current_retry_count + 1,
-        delay_seconds=delay,
     )
 
-    # Wait for backoff delay
-    if delay > 0:
-        await asyncio.sleep(delay)
-
-    # Create new retry run
+    # Create new retry run (backoff is handled by the worker, not the API handler)
     new_run = Run(
         id=str(uuid4()),
         thread_id=run.thread_id,

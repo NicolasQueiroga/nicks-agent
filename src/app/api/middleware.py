@@ -67,8 +67,10 @@ class RateLimitMiddleware:
         headers = dict(scope.get("headers", []))
         api_key_header = headers.get(b"x-api-key")
         api_key = api_key_header.decode() if api_key_header else None
-        
-        # Also check query params for api_key (used by SSE endpoints)
+
+        # Also check query params for api_key (used by SSE endpoints where
+        # browsers can't set custom headers). SECURITY: these keys appear in
+        # proxy access logs - production deployments must configure log redaction.
         if not api_key:
             query_string = scope.get("query_string", b"").decode()
             for param in query_string.split("&"):

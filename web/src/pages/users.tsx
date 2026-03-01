@@ -32,10 +32,8 @@ import { Pagination } from '@/components/ui/pagination'
 import { ChatMessage } from '@/components/chat-message'
 import { usePagination } from '@/hooks/usePagination'
 import { api } from '@/api/client'
+import { STALE_TIME_30S, STALE_TIME_1M, STALE_TIME_2M, MESSAGES_PER_PAGE } from '@/lib/constants'
 import type { User, Thread, Run, Message } from '@/types/api'
-
-// Message pagination settings
-const MESSAGES_PER_PAGE = 50
 
 export function UsersPage() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -65,14 +63,14 @@ export function UsersPage() {
     queryKey: ['users', 'count'],
     queryFn: api.users.count,
     placeholderData: keepPreviousData,
-    staleTime: 1000 * 60 * 2, // 2 minutes
+    staleTime: STALE_TIME_2M,
   })
 
   const { data: users, isLoading: usersLoading, error: usersError } = useQuery({
     queryKey: ['users', limit, offset],
     queryFn: () => api.users.list({ limit, offset }),
     placeholderData: keepPreviousData,
-    staleTime: 1000 * 60, // 1 minute
+    staleTime: STALE_TIME_1M,
   })
 
   // Fetch selected user
@@ -80,7 +78,7 @@ export function UsersPage() {
     queryKey: ['user', selectedUserId],
     queryFn: () => api.users.get(selectedUserId!),
     enabled: !!selectedUserId,
-    staleTime: 1000 * 60 * 2, // 2 minutes
+    staleTime: STALE_TIME_2M,
   })
 
   // Fetch threads for selected user with pagination
@@ -88,7 +86,7 @@ export function UsersPage() {
     queryKey: ['threads', 'user', selectedUserId],
     queryFn: () => api.threads.list({ user_id: selectedUserId!, limit: 50 }),
     enabled: !!selectedUserId,
-    staleTime: 1000 * 60, // 1 minute
+    staleTime: STALE_TIME_1M,
   })
 
   // Fetch initial messages for selected thread (paginated)
@@ -104,7 +102,7 @@ export function UsersPage() {
       (messagePage - 1) * MESSAGES_PER_PAGE
     ),
     enabled: !!selectedThreadId,
-    staleTime: 1000 * 30, // 30 seconds
+    staleTime: STALE_TIME_30S,
   })
 
   // Sync allMessages with threadMessages
@@ -141,15 +139,14 @@ export function UsersPage() {
     queryKey: ['runs', 'thread', selectedThreadId],
     queryFn: () => api.runs.list({ thread_id: selectedThreadId!, limit: 200 }),
     enabled: !!selectedThreadId,
-    staleTime: 1000 * 30, // 30 seconds
+    staleTime: STALE_TIME_30S,
   })
 
   // Map assistant messages to their runs
   const messageRunMap = new Map<string, Run>()
   if (threadRuns && threadRuns.length > 0 && allMessages.length > 0) {
-    // Helper to get metadata (handles both metadata and metadata_ field names)
     const getRunMetadata = (run: Run): Record<string, unknown> | null => {
-      return run.metadata || run.metadata_ || null
+      return run.metadata
     }
     
     // STEP 1: Map completed/failed runs using message_id (definitive mapping)

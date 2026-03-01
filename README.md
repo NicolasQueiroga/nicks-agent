@@ -115,10 +115,11 @@ In development, the Vite dev server proxies `/api` requests to `localhost:8000`.
 ### Features
 
 - **Dashboard**: System health, stats overview
-- **Users**: Create, list, manage users and API keys
-- **Threads**: Browse conversations, view messages
-- **Runs**: Lookup, cancel, retry runs
-- **Settings**: System info, LLM configuration
+- **Users**: Hierarchical navigation (Users → Threads → Chat), manage API keys
+- **Runs**: Table-based monitoring with status tabs, time filters, deep linking
+- **Chat View**: Smart auto-expand for failed runs, event timeline, retry/cancel actions
+- **Playground**: SSE streaming chat with markdown rendering
+- **Performance**: Code splitting, error boundaries, optimized caching
 
 ### Production Deployment
 

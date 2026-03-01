@@ -892,6 +892,98 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 | `RATE_LIMIT_REQUESTS` | 60 | Max requests per window |
 | `RATE_LIMIT_WINDOW_SECONDS` | 60 | Window duration |
 
+### Admin Rate Limit Bypass
+
+Admin API keys bypass rate limiting entirely. This is intentional to prevent the admin dashboard from being throttled during monitoring.
+
+---
+
+## Admin Dashboard
+
+### Overview
+
+The admin dashboard (`web/`) is a React + TypeScript + Vite application for managing the API. It provides:
+
+- **Users management**: View, activate/deactivate, promote/demote users
+- **Runs monitoring**: System-wide run status, filtering, and triage
+- **Chat debugging**: View conversations with run details and event timelines
+- **Playground**: Test chat with SSE streaming
+
+### Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│                          Admin Dashboard                                  │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                           │
+│  ┌─────────────┐   ┌─────────────┐   ┌─────────────┐   ┌─────────────┐  │
+│  │  Dashboard  │   │   Users     │   │    Runs     │   │  Playground │  │
+│  │   (Stats)   │   │ (Threads)   │   │  (Monitor)  │   │   (Chat)    │  │
+│  └──────┬──────┘   └──────┬──────┘   └──────┬──────┘   └──────┬──────┘  │
+│         │                 │                 │                 │          │
+│         └─────────────────┴─────────────────┴─────────────────┘          │
+│                                    │                                      │
+│                        ┌───────────┴───────────┐                         │
+│                        │   React Query Cache   │                         │
+│                        │   (5min staleTime)    │                         │
+│                        └───────────┬───────────┘                         │
+│                                    │                                      │
+└────────────────────────────────────┼─────────────────────────────────────┘
+                                     │ HTTP/SSE
+                                     ▼
+                          ┌─────────────────────┐
+                          │     FastAPI API     │
+                          └─────────────────────┘
+```
+
+### Key Features
+
+| Feature | Implementation |
+|---------|----------------|
+| **Code Splitting** | Lazy-loaded routes, ~307KB main bundle |
+| **Error Boundaries** | Catches and displays runtime errors gracefully |
+| **React Query** | Optimized caching with 5min default staleTime |
+| **Deep Linking** | URL-based state for shareable links |
+| **Admin Bypass** | No rate limiting for admin API key |
+
+### Run-to-Message Mapping
+
+Runs are mapped to assistant messages for navigation:
+
+- **Completed runs**: Have `metadata.message_id` pointing to output message
+- **Cancelled runs**: Have `metadata.message_id` pointing to partial message (if any)
+- **Failed runs**: Only have `metadata.trigger_message_id`
+
+### API Endpoints for Dashboard
+
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /v1/runs/stats` | Aggregated run counts by status (efficient single query) |
+| `GET /v1/runs/{id}/details` | Full run details with user, messages, events |
+| `GET /v1/users` | Paginated user list |
+| `GET /v1/threads?user_id=X` | User's threads |
+
+### Configuration
+
+The dashboard requires these environment variables at build time:
+
+| Variable | Description |
+|----------|-------------|
+| `VITE_API_URL` | API base URL (default: `/api` for Vite proxy) |
+| `VITE_API_KEY` | Admin API key (embedded at build time) |
+
+### Security Note: API Key in Query Parameters
+
+SSE endpoints (e.g., `/v1/runs/{run_id}/events`) require the API key to be passed as a query parameter (`?api_key=...`) because browsers' `EventSource` API cannot set custom headers. This means API keys may appear in:
+
+- **Nginx/proxy access logs** (query strings are logged by default)
+- **Browser history** (if accessed directly)
+
+**Production deployments MUST**:
+1. Configure log redaction for `api_key=` in proxy/load balancer access logs
+2. Use HTTPS to ensure keys are encrypted in transit
+3. Consider short-lived tokens for SSE connections in future iterations
+
 ---
 
 ## Caching Strategy

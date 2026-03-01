@@ -127,7 +127,7 @@ class MessageResponse(BaseSchema):
     content: str
     status: str = "completed"  # 'completed' or 'partial'
     created_at: datetime
-    metadata: dict[str, Any] | None = Field(default=None, alias="metadata_")
+    metadata: dict[str, Any] | None = Field(default=None, validation_alias="metadata_")
 
 
 # Run schemas
@@ -145,7 +145,7 @@ class RunResponse(BaseSchema):
     retry_count: int = 0
     max_retries: int = 3
     original_run_id: str | None = None
-    metadata: dict[str, Any] | None = Field(default=None, alias="metadata_")
+    metadata: dict[str, Any] | None = Field(default=None, validation_alias="metadata_")
 
 
 class CreateMessageResponse(BaseSchema):
@@ -155,23 +155,9 @@ class CreateMessageResponse(BaseSchema):
     run: RunResponse
 
 
-class RunDetailResponse(BaseSchema):
+class RunDetailResponse(RunResponse):
     """Run response with full context (user, messages, events)."""
 
-    # Run fields
-    id: str
-    thread_id: str
-    status: str
-    created_at: datetime
-    started_at: datetime | None = None
-    finished_at: datetime | None = None
-    error: str | None = None
-    retry_count: int = 0
-    max_retries: int = 3
-    original_run_id: str | None = None
-    metadata: dict[str, Any] | None = Field(default=None, alias="metadata_")
-
-    # Context fields
     user: UserResponse | None = None
     input_message: MessageResponse | None = None
     output_message: MessageResponse | None = None

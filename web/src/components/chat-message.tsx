@@ -3,11 +3,6 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   ChevronDown,
   ChevronUp,
-  Clock,
-  CheckCircle,
-  AlertCircle,
-  Loader2,
-  Ban,
   User,
   Bot,
   Link2,
@@ -16,12 +11,16 @@ import {
   Copy,
   Zap,
   AlertTriangle,
+  AlertCircle,
+  Loader2,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
 import { EventTimeline } from '@/components/event-timeline'
 import { api } from '@/api/client'
+import { runStatusConfig, formatTime, formatFullTime, formatDuration } from '@/lib/run-utils'
+import { STALE_TIME_1M, REFETCH_INTERVAL_ACTIVE } from '@/lib/constants'
 import type { Message, Run } from '@/types/api'
 
 interface ChatMessageProps {
@@ -31,85 +30,11 @@ interface ChatMessageProps {
   onCopyLink?: () => void
 }
 
-const runStatusConfig: Record<
-  string,
-  {
-    icon: typeof Clock
-    color: string
-    bgColor: string
-    borderColor: string
-    label: string
-    spin?: boolean
-  }
-> = {
-  queued: {
-    icon: Clock,
-    color: 'text-yellow-600 dark:text-yellow-400',
-    bgColor: 'bg-yellow-50 dark:bg-yellow-950/30',
-    borderColor: 'border-yellow-200 dark:border-yellow-800',
-    label: 'Queued',
-  },
-  running: {
-    icon: Loader2,
-    color: 'text-blue-600 dark:text-blue-400',
-    bgColor: 'bg-blue-50 dark:bg-blue-950/30',
-    borderColor: 'border-blue-200 dark:border-blue-800',
-    label: 'Running',
-    spin: true,
-  },
-  completed: {
-    icon: CheckCircle,
-    color: 'text-green-600 dark:text-green-400',
-    bgColor: 'bg-green-50 dark:bg-green-950/30',
-    borderColor: 'border-green-200 dark:border-green-800',
-    label: 'Completed',
-  },
-  failed: {
-    icon: AlertCircle,
-    color: 'text-red-600 dark:text-red-400',
-    bgColor: 'bg-red-50 dark:bg-red-950/30',
-    borderColor: 'border-red-200 dark:border-red-800',
-    label: 'Failed',
-  },
-  cancelled: {
-    icon: Ban,
-    color: 'text-gray-600 dark:text-gray-400',
-    bgColor: 'bg-gray-50 dark:bg-gray-950/30',
-    borderColor: 'border-gray-200 dark:border-gray-700',
-    label: 'Cancelled',
-  },
-}
-
-function formatTime(dateStr: string): string {
-  return new Date(dateStr).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
-
-function formatFullTime(dateStr: string): string {
-  return new Date(dateStr).toLocaleString([], {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  })
-}
-
-function formatDuration(startedAt: string | null, finishedAt: string | null): string | null {
-  if (!startedAt || !finishedAt) return null
-  const ms = new Date(finishedAt).getTime() - new Date(startedAt).getTime()
-  const seconds = ms / 1000
-  if (seconds < 60) return `${seconds.toFixed(1)}s`
-  return `${Math.floor(seconds / 60)}m ${(seconds % 60).toFixed(0)}s`
-}
-
 // Get event type summary chips
 function getEventChips(events: Array<{ type: string }>): string[] {
   const chips: string[] = []
   const seen = new Set<string>()
-  
+
   events.forEach((e) => {
     if (e.type.startsWith('tool.') && !seen.has('tool')) {
       chips.push('tool')
@@ -122,7 +47,7 @@ function getEventChips(events: Array<{ type: string }>): string[] {
       seen.add('llm')
     }
   })
-  
+
   return chips
 }
 
@@ -146,8 +71,8 @@ export function ChatMessage({
     queryKey: ['run', run?.id, 'details'],
     queryFn: () => api.runs.details(run!.id),
     enabled: showRunDetails && !!run?.id,
-    staleTime: 1000 * 60, // 1 minute
-    refetchInterval: run?.status === 'running' || run?.status === 'queued' ? 2000 : false,
+    staleTime: STALE_TIME_1M,
+    refetchInterval: run?.status === 'running' || run?.status === 'queued' ? REFETCH_INTERVAL_ACTIVE : false,
   })
 
   // Cancel mutation
@@ -225,6 +150,7 @@ export function ChatMessage({
                 className="h-6 w-6 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
                 onClick={onCopyLink}
                 title="Copy link to message"
+                aria-label="Copy link to message"
               >
                 <Link2 className="h-3.5 w-3.5" />
               </Button>
@@ -319,6 +245,7 @@ export function ChatMessage({
                                 size="sm"
                                 className="h-5 w-5 p-0"
                                 onClick={copyRunId}
+                                aria-label="Copy run ID"
                               >
                                 <Copy className="h-3 w-3" />
                               </Button>

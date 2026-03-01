@@ -239,7 +239,13 @@ function EventNode({ event, baseTime, isLast, forceExpanded }: EventNodeProps) {
         {/* Expanded data */}
         {isExpanded && event.data && (
           <pre className="mt-2 overflow-x-auto rounded-md bg-muted p-2 text-xs max-h-[200px] overflow-y-auto">
-            {JSON.stringify(event.data, null, 2)}
+            {(() => {
+              try {
+                return JSON.stringify(event.data, null, 2)
+              } catch {
+                return '[Error displaying event data]'
+              }
+            })()}
           </pre>
         )}
       </div>
@@ -299,7 +305,7 @@ export function EventTimeline({
               className="cursor-pointer text-xs"
               onClick={() => setFilterType(null)}
             >
-              All ({filteredEvents.length})
+              All ({events.length})
             </Badge>
             {eventTypes.slice(0, 5).map((type) => (
               <Badge

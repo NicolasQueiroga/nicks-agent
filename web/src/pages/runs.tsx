@@ -4,11 +4,7 @@ import {
   RefreshCw,
   ChevronDown,
   Activity,
-  Clock,
-  CheckCircle,
-  AlertCircle,
   Loader2,
-  Ban,
   ExternalLink,
   Filter,
 } from 'lucide-react'
@@ -19,6 +15,8 @@ import { Dropdown, DropdownItem } from '@/components/ui/dropdown'
 import { Pagination } from '@/components/ui/pagination'
 import { usePagination } from '@/hooks/usePagination'
 import { api } from '@/api/client'
+import { runStatusConfig, formatDuration, formatRelativeTime, truncate } from '@/lib/run-utils'
+import { STALE_TIME_1M, STALE_TIME_30S, REFETCH_INTERVAL_LIST } from '@/lib/constants'
 import type { Run } from '@/types/api'
 
 const TIME_RANGES = [
@@ -31,48 +29,12 @@ const TIME_RANGES = [
 
 const STATUS_TABS = [
   { value: '', label: 'All', icon: Activity },
-  { value: 'failed', label: 'Failed', icon: AlertCircle, color: 'text-red-500' },
-  { value: 'running', label: 'Running', icon: Loader2, color: 'text-blue-500' },
-  { value: 'queued', label: 'Queued', icon: Clock, color: 'text-yellow-500' },
-  { value: 'completed', label: 'Completed', icon: CheckCircle, color: 'text-green-500' },
-  { value: 'cancelled', label: 'Cancelled', icon: Ban, color: 'text-gray-500' },
+  { value: 'failed', label: 'Failed', icon: runStatusConfig.failed.icon, color: runStatusConfig.failed.color },
+  { value: 'running', label: 'Running', icon: runStatusConfig.running.icon, color: runStatusConfig.running.color },
+  { value: 'queued', label: 'Queued', icon: runStatusConfig.queued.icon, color: runStatusConfig.queued.color },
+  { value: 'completed', label: 'Completed', icon: runStatusConfig.completed.icon, color: runStatusConfig.completed.color },
+  { value: 'cancelled', label: 'Cancelled', icon: runStatusConfig.cancelled.icon, color: runStatusConfig.cancelled.color },
 ]
-
-const statusConfig: Record<
-  string,
-  { icon: typeof Clock; color: string; bgColor: string }
-> = {
-  queued: { icon: Clock, color: 'text-yellow-500', bgColor: 'bg-yellow-500/10' },
-  running: { icon: Loader2, color: 'text-blue-500', bgColor: 'bg-blue-500/10' },
-  completed: { icon: CheckCircle, color: 'text-green-500', bgColor: 'bg-green-500/10' },
-  failed: { icon: AlertCircle, color: 'text-red-500', bgColor: 'bg-red-500/10' },
-  cancelled: { icon: Ban, color: 'text-gray-500', bgColor: 'bg-gray-500/10' },
-}
-
-function formatDuration(startedAt: string | null, finishedAt: string | null): string {
-  if (!startedAt || !finishedAt) return '-'
-  const ms = new Date(finishedAt).getTime() - new Date(startedAt).getTime()
-  const seconds = ms / 1000
-  if (seconds < 60) return `${seconds.toFixed(1)}s`
-  return `${Math.floor(seconds / 60)}m ${(seconds % 60).toFixed(0)}s`
-}
-
-function formatTime(dateStr: string): string {
-  const date = new Date(dateStr)
-  const now = new Date()
-  const diffMs = now.getTime() - date.getTime()
-  const diffHours = diffMs / (1000 * 60 * 60)
-  
-  if (diffHours < 24) {
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  }
-  return date.toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-}
-
-function truncate(str: string, maxLen: number): string {
-  if (str.length <= maxLen) return str
-  return str.slice(0, maxLen - 3) + '...'
-}
 
 export function RunsPage() {
   const navigate = useNavigate()
@@ -92,8 +54,7 @@ export function RunsPage() {
   const { data: stats } = useQuery({
     queryKey: ['runs', 'stats', createdAfter],
     queryFn: () => api.runs.stats({ created_after: createdAfter }),
-    staleTime: 1000 * 60, // 1 minute
-    // No auto-refetch - user can click Refresh button
+    staleTime: STALE_TIME_1M,
   })
 
   // Fetch runs
@@ -107,14 +68,13 @@ export function RunsPage() {
         offset,
       }),
     placeholderData: keepPreviousData,
-    staleTime: 1000 * 30, // 30 seconds
-    // Only auto-refetch for active runs
-    refetchInterval: statusFilter === 'running' || statusFilter === 'queued' ? 5000 : false,
+    staleTime: STALE_TIME_30S,
+    refetchInterval: statusFilter === 'running' || statusFilter === 'queued' ? REFETCH_INTERVAL_LIST : false,
   })
 
   // Get count for pagination
   const totalCount = statusFilter
-    ? stats?.by_status[statusFilter as keyof typeof stats.by_status] || 0
+    ? stats?.by_status?.[statusFilter as keyof typeof stats.by_status] || 0
     : stats?.total || 0
   const totalPages = Math.ceil(totalCount / limit)
 
@@ -140,7 +100,7 @@ export function RunsPage() {
     params.set('thread', run.thread_id)
     
     // message_id points to the assistant message produced by this run
-    const metadata = run.metadata || run.metadata_
+    const metadata = run.metadata
     if (metadata?.message_id) {
       params.set('message', metadata.message_id as string)
     }
@@ -199,18 +159,18 @@ export function RunsPage() {
             <p className="text-xs text-muted-foreground">Total Runs</p>
           </CardContent>
         </Card>
-        <Card className={stats?.by_status.failed ? 'border-red-500/50' : ''}>
+        <Card className={stats?.by_status?.failed ? 'border-red-500/50' : ''}>
           <CardContent className="pt-4">
             <div className="text-2xl font-bold text-red-500">
-              {stats?.by_status.failed?.toLocaleString() || '0'}
+              {stats?.by_status?.failed?.toLocaleString() || '0'}
             </div>
             <p className="text-xs text-muted-foreground">Failed</p>
           </CardContent>
         </Card>
-        <Card className={stats?.by_status.running ? 'border-blue-500/50' : ''}>
+        <Card className={stats?.by_status?.running ? 'border-blue-500/50' : ''}>
           <CardContent className="pt-4">
             <div className="text-2xl font-bold text-blue-500">
-              {stats?.by_status.running?.toLocaleString() || '0'}
+              {stats?.by_status?.running?.toLocaleString() || '0'}
             </div>
             <p className="text-xs text-muted-foreground">Running</p>
           </CardContent>
@@ -218,7 +178,7 @@ export function RunsPage() {
         <Card>
           <CardContent className="pt-4">
             <div className="text-2xl font-bold text-green-500">
-              {stats?.by_status.completed?.toLocaleString() || '0'}
+              {stats?.by_status?.completed?.toLocaleString() || '0'}
             </div>
             <p className="text-xs text-muted-foreground">Completed</p>
           </CardContent>
@@ -226,7 +186,7 @@ export function RunsPage() {
         <Card>
           <CardContent className="pt-4">
             <div className="text-2xl font-bold text-yellow-500">
-              {stats?.by_status.queued?.toLocaleString() || '0'}
+              {stats?.by_status?.queued?.toLocaleString() || '0'}
             </div>
             <p className="text-xs text-muted-foreground">Queued</p>
           </CardContent>
@@ -245,7 +205,7 @@ export function RunsPage() {
       <div className="flex items-center gap-1 border-b border-border">
         {STATUS_TABS.map((tab) => {
           const count = tab.value
-            ? stats?.by_status[tab.value as keyof typeof stats.by_status]
+            ? stats?.by_status?.[tab.value as keyof typeof stats.by_status]
             : stats?.total
           const isActive = statusFilter === tab.value
 
@@ -313,7 +273,7 @@ export function RunsPage() {
                   </tr>
                 ) : (
                   runs?.map((run) => {
-                    const config = statusConfig[run.status] || statusConfig.queued
+                    const config = runStatusConfig[run.status] || runStatusConfig.queued
                     const StatusIcon = config.icon
                     const triggerText = run.metadata?.trigger_message_id
                       ? 'Click to view'
@@ -349,15 +309,16 @@ export function RunsPage() {
                           </p>
                         </td>
                         <td className="px-4 py-3 text-sm">
-                          {formatDuration(run.started_at, run.finished_at)}
+                          {formatDuration(run.started_at, run.finished_at) || '-'}
                         </td>
                         <td className="px-4 py-3 text-sm text-muted-foreground">
-                          {formatTime(run.created_at)}
+                          {formatRelativeTime(run.created_at)}
                         </td>
                         <td className="px-4 py-3 text-right">
                           <Button
                             variant="ghost"
                             size="sm"
+                            aria-label="Jump to chat"
                             onClick={(e) => {
                               e.stopPropagation()
                               jumpToChat(run)

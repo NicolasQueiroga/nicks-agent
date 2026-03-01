@@ -3,11 +3,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   ChevronDown,
   ChevronRight,
-  Clock,
-  CheckCircle,
   AlertCircle,
   Loader2,
-  Ban,
   RotateCcw,
   XCircle,
   User,
@@ -21,6 +18,8 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { EventTimeline } from '@/components/event-timeline'
 import { api } from '@/api/client'
+import { runStatusConfig, formatDuration, formatTime, truncate } from '@/lib/run-utils'
+import { STALE_TIME_1M, REFETCH_INTERVAL_ACTIVE } from '@/lib/constants'
 import type { Run, RunWithDetails } from '@/types/api'
 
 interface RunCardProps {
@@ -29,69 +28,6 @@ interface RunCardProps {
   defaultExpanded?: boolean
   onCancel?: () => void
   onRetry?: () => void
-}
-
-const statusConfig: Record<
-  string,
-  {
-    icon: typeof Clock
-    color: string
-    bgColor: string
-    label: string
-    spin?: boolean
-  }
-> = {
-  queued: {
-    icon: Clock,
-    color: 'text-yellow-500',
-    bgColor: 'bg-yellow-500/10',
-    label: 'Queued',
-  },
-  running: {
-    icon: Loader2,
-    color: 'text-blue-500',
-    bgColor: 'bg-blue-500/10',
-    label: 'Running',
-    spin: true,
-  },
-  completed: {
-    icon: CheckCircle,
-    color: 'text-green-500',
-    bgColor: 'bg-green-500/10',
-    label: 'Completed',
-  },
-  failed: {
-    icon: AlertCircle,
-    color: 'text-red-500',
-    bgColor: 'bg-red-500/10',
-    label: 'Failed',
-  },
-  cancelled: {
-    icon: Ban,
-    color: 'text-gray-500',
-    bgColor: 'bg-gray-500/10',
-    label: 'Cancelled',
-  },
-}
-
-function formatDuration(startedAt: string | null, finishedAt: string | null): string | null {
-  if (!startedAt || !finishedAt) return null
-  const ms = new Date(finishedAt).getTime() - new Date(startedAt).getTime()
-  const seconds = ms / 1000
-  if (seconds < 60) return `${seconds.toFixed(1)}s`
-  return `${Math.floor(seconds / 60)}m ${(seconds % 60).toFixed(0)}s`
-}
-
-function formatTime(dateStr: string): string {
-  return new Date(dateStr).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
-
-function truncate(str: string, maxLen: number): string {
-  if (str.length <= maxLen) return str
-  return str.slice(0, maxLen - 3) + '...'
 }
 
 // Get unique event types as chips
@@ -118,7 +54,7 @@ export function RunCard({
   const cardRef = useRef<HTMLDivElement>(null)
   const queryClient = useQueryClient()
 
-  const config = statusConfig[run.status] || statusConfig.queued
+  const config = runStatusConfig[run.status] || runStatusConfig.queued
   const StatusIcon = config.icon
   const duration = formatDuration(run.started_at, run.finished_at)
 
@@ -127,8 +63,8 @@ export function RunCard({
     queryKey: ['run', run.id, 'details'],
     queryFn: () => api.runs.details(run.id),
     enabled: isExpanded,
-    // Auto-refresh for active runs
-    refetchInterval: run.status === 'running' || run.status === 'queued' ? 2000 : false,
+    staleTime: STALE_TIME_1M,
+    refetchInterval: run.status === 'running' || run.status === 'queued' ? REFETCH_INTERVAL_ACTIVE : false,
   })
 
   // Cancel mutation

@@ -18,18 +18,24 @@
 - [x] Activate/deactivate users
 - [x] Inactive user indicators (amber badge, dimmed row)
 - [x] URL-based state for shareable links (`/users?user=xxx`)
-
-### Threads Page
-- [x] Threads list with pagination
-- [x] Filter by user
-- [x] Message viewer with deep linking (`/threads?user=xxx&thread=yyy&message=zzz`)
-- [x] Scroll to and highlight specific messages
-- [x] Inactive user indicator in user list
+- [x] Hierarchical navigation: Users → Threads → Chat View
+- [x] Promote/demote admin UI
+- [x] Chat view with run details integration
 
 ### Runs Page
-- [x] Runs list with pagination
-- [x] Filter by status (queued, running, completed, failed, cancelled)
-- [x] URL-based filters (`/runs?status=failed&page=2`)
+- [x] Table-based layout (efficient for scanning)
+- [x] Status tabs with real-time counts
+- [x] Time range filters (1h, 24h, 7d, 30d, all)
+- [x] Jump to chat context (click row → navigate to message)
+- [x] Server-side `/v1/runs/stats` endpoint for efficient aggregation
+- [x] Deep linking with message highlighting
+
+### Chat View
+- [x] Smart auto-expand: Failed/cancelled runs auto-expand
+- [x] Event timeline visualization
+- [x] Run retry/cancel actions
+- [x] Message pagination (50 per page)
+- [x] Scroll to and highlight specific messages
 
 ### Playground
 - [x] Chat interface for admin testing
@@ -46,6 +52,17 @@
 - [x] Dropdown component
 - [x] Dialog component
 - [x] Badge, Button, Card, Input components
+- [x] ChatMessage component with run details
+- [x] EventTimeline component
+- [x] ErrorBoundary component
+
+### Performance & Code Quality
+- [x] Code splitting for routes (lazy loading)
+- [x] Error boundaries for critical sections
+- [x] React Query with optimized staleTime settings
+- [x] Constants file for centralized configuration
+- [x] Disabled refetchOnWindowFocus to reduce API calls
+- [x] Admin API key bypasses rate limiting
 
 ---
 
@@ -59,7 +76,6 @@
 - [ ] Code syntax highlighting in markdown
 
 ### Users Page
-- [ ] Promote/demote admin UI
 - [ ] Create new user form
 - [ ] User search/filter
 
@@ -71,13 +87,13 @@
 ### General
 - [ ] Dark/light theme toggle
 - [ ] Mobile responsive improvements
-- [ ] Error boundary and better error handling
-- [ ] Loading skeletons
+- [ ] Loading skeletons (replace spinners)
 - [ ] Toast notifications
 
 ---
 
 ## Technical Debt
-- [ ] Code splitting for smaller bundle size (currently 517KB)
 - [ ] Add tests (Vitest + React Testing Library)
 - [ ] Storybook for component documentation
+- [ ] Virtual scrolling for very large message lists
+- [ ] Optimistic updates for mutations
