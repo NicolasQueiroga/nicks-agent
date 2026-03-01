@@ -107,9 +107,20 @@ export function UsersPage() {
     staleTime: 1000 * 30, // 30 seconds
   })
 
-  // Accumulate messages when loading more
+  // Sync allMessages with threadMessages
+  // Using a ref to track which thread the current allMessages belongs to
+  const loadedThreadRef = useRef<string | null>(null)
+  
   useEffect(() => {
-    if (threadMessages) {
+    // Thread changed - reset
+    if (selectedThreadId !== loadedThreadRef.current) {
+      loadedThreadRef.current = selectedThreadId
+      setAllMessages([])
+      setMessagePage(1)
+    }
+    
+    // Populate messages when data arrives
+    if (threadMessages && selectedThreadId === loadedThreadRef.current) {
       if (messagePage === 1) {
         setAllMessages(threadMessages)
       } else {
@@ -117,18 +128,13 @@ export function UsersPage() {
         setAllMessages((prev) => {
           const existingIds = new Set(prev.map((m) => m.id))
           const newMessages = threadMessages.filter((m) => !existingIds.has(m.id))
+          if (newMessages.length === 0) return prev
           return [...newMessages, ...prev]
         })
         setLoadingOlder(false)
       }
     }
-  }, [threadMessages, messagePage])
-
-  // Reset messages when thread changes
-  useEffect(() => {
-    setAllMessages([])
-    setMessagePage(1)
-  }, [selectedThreadId])
+  }, [threadMessages, messagePage, selectedThreadId])
 
   // Fetch runs for selected thread (to map to messages)
   const { data: threadRuns, error: runsError } = useQuery({
