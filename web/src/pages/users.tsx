@@ -143,51 +143,28 @@ export function UsersPage() {
   if (threadRuns && threadRuns.length > 0 && allMessages.length > 0) {
     // Helper to get metadata (handles both metadata and metadata_ field names)
     const getRunMetadata = (run: Run): Record<string, unknown> | null => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      return run.metadata || (run as any).metadata_ || null
+      return run.metadata || run.metadata_ || null
     }
     
-    // Sort runs by created_at to process in order
-    const sortedRuns = [...threadRuns].sort(
-      (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-    )
-    
-    // Step 1: Try to map using trigger_message_id
-    sortedRuns.forEach((run) => {
+    // PRIMARY: Use message_id from run metadata - this is the definitive mapping
+    // Completed runs store the assistant message ID they produced in metadata.message_id
+    threadRuns.forEach((run) => {
       const metadata = getRunMetadata(run)
-      const triggerId = metadata?.trigger_message_id as string | undefined
+      const outputMsgId = metadata?.message_id as string | undefined
       
-      if (triggerId) {
-        const triggerIndex = allMessages.findIndex((m) => m.id === triggerId)
-        if (triggerIndex !== -1) {
-          // Find the next assistant message after the trigger
-          for (let i = triggerIndex + 1; i < allMessages.length; i++) {
-            const nextMsg = allMessages[i]
-            if (nextMsg.role === 'assistant' && !messageRunMap.has(nextMsg.id)) {
-              messageRunMap.set(nextMsg.id, run)
-              break
-            }
-          }
+      if (outputMsgId) {
+        // Verify this message exists in our loaded messages
+        const messageExists = allMessages.some((m) => m.id === outputMsgId)
+        if (messageExists) {
+          messageRunMap.set(outputMsgId, run)
         }
       }
     })
     
-    // Step 2: Fallback - match remaining runs to remaining assistant messages by time
-    if (messageRunMap.size < sortedRuns.length) {
-      const unmappedRuns = sortedRuns.filter(
-        (run) => ![...messageRunMap.values()].some((r) => r.id === run.id)
-      )
-      const unmappedAssistantMsgs = allMessages
-        .filter((m) => m.role === 'assistant' && !messageRunMap.has(m.id))
-        .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
-      
-      // Match by order
-      unmappedRuns.forEach((run, idx) => {
-        if (idx < unmappedAssistantMsgs.length) {
-          messageRunMap.set(unmappedAssistantMsgs[idx].id, run)
-        }
-      })
-    }
+    // Note: We don't use fallback mapping anymore because:
+    // - Completed runs always have message_id
+    // - Cancelled runs shouldn't be mapped to any message
+    // - Using trigger_message_id caused wrong mappings
   }
 
   const totalPages = Math.ceil((usersCount?.count || 0) / limit)
