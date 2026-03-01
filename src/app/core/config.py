@@ -76,6 +76,10 @@ class Settings(BaseSettings):
     celery_worker_concurrency: int = Field(default=4)  # workers per process
     use_celery: bool = Field(default=False)  # Use Celery for generation (vs asyncio)
 
+    # Data retention
+    event_retention_days: int = Field(default=365)  # Keep events for 1 year
+    run_soft_delete_grace_days: int = Field(default=30)  # Hard delete 30 days after soft delete
+
     # Connection pools
     db_pool_size: int = Field(default=5)
     db_max_overflow: int = Field(default=10)
