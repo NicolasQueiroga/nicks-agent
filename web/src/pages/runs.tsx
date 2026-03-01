@@ -132,7 +132,6 @@ export function RunsPage() {
   }
 
   const jumpToChat = (run: Run) => {
-    // Navigate immediately using data from run object (no async fetch needed)
     const params = new URLSearchParams()
     
     if (run.user_id) {
@@ -140,12 +139,10 @@ export function RunsPage() {
     }
     params.set('thread', run.thread_id)
     
-    // All runs (completed, cancelled, failed) now have message_id in metadata
-    // pointing to the assistant message they produced (or partial message for cancelled)
+    // message_id points to the assistant message produced by this run
     const metadata = run.metadata || run.metadata_
-    const msgId = metadata?.message_id as string | undefined
-    if (msgId) {
-      params.set('message', msgId)
+    if (metadata?.message_id) {
+      params.set('message', metadata.message_id as string)
     }
     
     navigate(`/users?${params.toString()}`)
