@@ -18,6 +18,7 @@ import {
   ArrowLeft,
   Link2,
   Users,
+  Loader2,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -91,18 +92,37 @@ export function UsersPage() {
     enabled: !!selectedThreadId,
   })
 
-  // Map messages to their runs
+  // Map assistant messages to their runs
+  // Method 1: Assistant message has run_id in its metadata
+  // Method 2: Run has trigger_message_id pointing to the preceding user message
   const messageRunMap = new Map<string, Run>()
   if (threadRuns && threadMessages) {
+    // Create a map of run_id -> run for quick lookup
+    const runById = new Map(threadRuns.map((run) => [run.id, run]))
+    
+    // First pass: Check if assistant messages have run_id in metadata
+    threadMessages.forEach((msg) => {
+      if (msg.role === 'assistant' && msg.metadata?.run_id) {
+        const run = runById.get(msg.metadata.run_id as string)
+        if (run) {
+          messageRunMap.set(msg.id, run)
+        }
+      }
+    })
+    
+    // Second pass: For runs with trigger_message_id, find the following assistant message
     threadRuns.forEach((run) => {
       const triggerId = run.metadata?.trigger_message_id as string | undefined
       if (triggerId) {
-        // Find the assistant message that follows this user message
         const triggerIndex = threadMessages.findIndex((m) => m.id === triggerId)
-        if (triggerIndex !== -1 && triggerIndex + 1 < threadMessages.length) {
-          const nextMessage = threadMessages[triggerIndex + 1]
-          if (nextMessage.role === 'assistant') {
-            messageRunMap.set(nextMessage.id, run)
+        if (triggerIndex !== -1) {
+          // Find the next assistant message after the trigger
+          for (let i = triggerIndex + 1; i < threadMessages.length; i++) {
+            const nextMsg = threadMessages[i]
+            if (nextMsg.role === 'assistant' && !messageRunMap.has(nextMsg.id)) {
+              messageRunMap.set(nextMsg.id, run)
+              break
+            }
           }
         }
       }
@@ -629,24 +649,38 @@ export function UsersPage() {
 
         {/* Level 3: Chat View */}
         {selectedUserId && selectedThreadId && (
-          <Card className="h-full overflow-hidden">
-            <CardHeader className="py-3 border-b border-border">
+          <Card className="h-full overflow-hidden flex flex-col">
+            {/* Chat Header */}
+            <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-muted/30">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Button variant="ghost" size="sm" onClick={() => selectThread(null)}>
+                <div className="flex items-center gap-3">
+                  <Button 
+                    variant="ghost" 
+                    size="sm" 
+                    onClick={() => selectThread(null)}
+                    className="h-8 w-8 p-0"
+                  >
                     <ArrowLeft className="h-4 w-4" />
                   </Button>
-                  <CardTitle className="text-lg">
-                    {selectedThread?.title || 'Main Thread'}
-                  </CardTitle>
-                  {selectedThread?.is_main && (
-                    <Badge variant="outline" className="text-xs">
-                      Main
-                    </Badge>
-                  )}
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h2 className="font-semibold">
+                        {selectedThread?.title || 'Main Thread'}
+                      </h2>
+                      {selectedThread?.is_main && (
+                        <Badge variant="secondary" className="text-xs">
+                          Main
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {threadMessages?.length || 0} messages · 
+                      {threadRuns?.length || 0} runs
+                    </p>
+                  </div>
                 </div>
                 <Button
-                  variant="ghost"
+                  variant="outline"
                   size="sm"
                   onClick={() =>
                     copyLink({ user: selectedUserId, thread: selectedThreadId })
@@ -656,24 +690,29 @@ export function UsersPage() {
                   Copy Link
                 </Button>
               </div>
-            </CardHeader>
-            <CardContent className="p-4 overflow-auto" style={{ height: 'calc(100% - 60px)' }}>
+            </div>
+
+            {/* Chat Messages */}
+            <div className="flex-1 overflow-auto p-6 bg-gradient-to-b from-background to-muted/20">
               {messagesLoading ? (
-                <div className="flex items-center justify-center h-full text-muted-foreground">
-                  Loading messages...
+                <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-3">
+                  <Loader2 className="h-8 w-8 animate-spin" />
+                  <p>Loading conversation...</p>
                 </div>
               ) : threadMessages?.length === 0 ? (
-                <div className="flex items-center justify-center h-full text-muted-foreground">
-                  No messages in this thread.
+                <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-3">
+                  <MessageSquare className="h-12 w-12 opacity-20" />
+                  <p>No messages in this thread yet.</p>
                 </div>
               ) : (
-                <div className="space-y-6">
+                <div className="space-y-8 max-w-4xl mx-auto">
                   {threadMessages?.map((message) => (
                     <div
                       key={message.id}
                       ref={(el) => {
                         if (el) messageRefs.current.set(message.id, el)
                       }}
+                      className="group"
                     >
                       <ChatMessage
                         message={message}
@@ -691,7 +730,7 @@ export function UsersPage() {
                   ))}
                 </div>
               )}
-            </CardContent>
+            </div>
           </Card>
         )}
       </div>
