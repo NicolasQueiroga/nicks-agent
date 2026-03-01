@@ -330,10 +330,17 @@ async def run_generation(
                         message_id=partial_message.id,
                         content_length=len(assistant_content),
                     )
-
-                await _update_run_status(
-                    db, run_id, "cancelled", error="Cancelled by user", finished=True
-                )
+                    
+                    # Store message_id in run metadata so we can link to it
+                    await _update_run_status(
+                        db, run_id, "cancelled", error="Cancelled by user", finished=True,
+                        metadata={"message_id": partial_message.id}
+                    )
+                else:
+                    # No partial message to save
+                    await _update_run_status(
+                        db, run_id, "cancelled", error="Cancelled by user", finished=True
+                    )
                 # Persist run.cancelled event
                 await _stage_event_to_db(
                     db,

@@ -140,11 +140,10 @@ export function RunsPage() {
     }
     params.set('thread', run.thread_id)
     
-    // Get message to highlight:
-    // - Completed runs have message_id (the assistant message they produced)
-    // - Cancelled/failed runs only have trigger_message_id (the user message)
+    // All runs (completed, cancelled, failed) now have message_id in metadata
+    // pointing to the assistant message they produced (or partial message for cancelled)
     const metadata = run.metadata || run.metadata_
-    const msgId = (metadata?.message_id as string) || (metadata?.trigger_message_id as string)
+    const msgId = metadata?.message_id as string | undefined
     if (msgId) {
       params.set('message', msgId)
     }
