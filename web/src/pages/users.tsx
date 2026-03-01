@@ -146,14 +146,13 @@ export function UsersPage() {
       return run.metadata || run.metadata_ || null
     }
     
-    // PRIMARY: Use message_id from run metadata - this is the definitive mapping
-    // Completed runs store the assistant message ID they produced in metadata.message_id
+    // STEP 1: Map completed/failed runs using message_id (definitive mapping)
+    // These runs store the assistant message ID they produced in metadata.message_id
     threadRuns.forEach((run) => {
       const metadata = getRunMetadata(run)
       const outputMsgId = metadata?.message_id as string | undefined
       
       if (outputMsgId) {
-        // Verify this message exists in our loaded messages
         const messageExists = allMessages.some((m) => m.id === outputMsgId)
         if (messageExists) {
           messageRunMap.set(outputMsgId, run)
@@ -161,10 +160,38 @@ export function UsersPage() {
       }
     })
     
-    // Note: We don't use fallback mapping anymore because:
-    // - Completed runs always have message_id
-    // - Cancelled runs shouldn't be mapped to any message
-    // - Using trigger_message_id caused wrong mappings
+    // STEP 2: Map cancelled/failed runs without message_id using trigger_message_id
+    // These runs may have produced partial messages before being cancelled
+    // Only map to assistant messages that don't already have a mapping
+    threadRuns.forEach((run) => {
+      const metadata = getRunMetadata(run)
+      const hasMessageId = !!metadata?.message_id
+      
+      // Skip runs that already have message_id (handled in step 1)
+      if (hasMessageId) return
+      
+      // Only process cancelled/failed runs
+      if (run.status !== 'cancelled' && run.status !== 'failed') return
+      
+      const triggerId = metadata?.trigger_message_id as string | undefined
+      if (!triggerId) return
+      
+      // Find the trigger message index
+      const triggerIndex = allMessages.findIndex((m) => m.id === triggerId)
+      if (triggerIndex === -1) return
+      
+      // Find the next assistant message after the trigger
+      for (let i = triggerIndex + 1; i < allMessages.length; i++) {
+        const nextMsg = allMessages[i]
+        // Stop if we hit another user message (different conversation turn)
+        if (nextMsg.role === 'user') break
+        
+        if (nextMsg.role === 'assistant' && !messageRunMap.has(nextMsg.id)) {
+          messageRunMap.set(nextMsg.id, run)
+          break
+        }
+      }
+    })
   }
 
   const totalPages = Math.ceil((usersCount?.count || 0) / limit)
