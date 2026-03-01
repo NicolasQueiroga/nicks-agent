@@ -146,6 +146,7 @@ export function ChatMessage({
     queryKey: ['run', run?.id, 'details'],
     queryFn: () => api.runs.details(run!.id),
     enabled: showRunDetails && !!run?.id,
+    staleTime: 1000 * 60, // 1 minute
     refetchInterval: run?.status === 'running' || run?.status === 'queued' ? 2000 : false,
   })
 

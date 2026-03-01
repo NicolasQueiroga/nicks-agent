@@ -65,14 +65,14 @@ export function UsersPage() {
     queryKey: ['users', 'count'],
     queryFn: api.users.count,
     placeholderData: keepPreviousData,
-    retry: 2,
+    staleTime: 1000 * 60 * 2, // 2 minutes
   })
 
   const { data: users, isLoading: usersLoading, error: usersError } = useQuery({
     queryKey: ['users', limit, offset],
     queryFn: () => api.users.list({ limit, offset }),
     placeholderData: keepPreviousData,
-    retry: 2,
+    staleTime: 1000 * 60, // 1 minute
   })
 
   // Fetch selected user
@@ -80,7 +80,7 @@ export function UsersPage() {
     queryKey: ['user', selectedUserId],
     queryFn: () => api.users.get(selectedUserId!),
     enabled: !!selectedUserId,
-    retry: 2,
+    staleTime: 1000 * 60 * 2, // 2 minutes
   })
 
   // Fetch threads for selected user with pagination
@@ -88,7 +88,7 @@ export function UsersPage() {
     queryKey: ['threads', 'user', selectedUserId],
     queryFn: () => api.threads.list({ user_id: selectedUserId!, limit: 50 }),
     enabled: !!selectedUserId,
-    retry: 2,
+    staleTime: 1000 * 60, // 1 minute
   })
 
   // Fetch initial messages for selected thread (paginated)
@@ -104,7 +104,7 @@ export function UsersPage() {
       (messagePage - 1) * MESSAGES_PER_PAGE
     ),
     enabled: !!selectedThreadId,
-    retry: 2,
+    staleTime: 1000 * 30, // 30 seconds
   })
 
   // Accumulate messages when loading more
@@ -135,7 +135,7 @@ export function UsersPage() {
     queryKey: ['runs', 'thread', selectedThreadId],
     queryFn: () => api.runs.list({ thread_id: selectedThreadId!, limit: 200 }),
     enabled: !!selectedThreadId,
-    retry: 2,
+    staleTime: 1000 * 30, // 30 seconds
   })
 
   // Map assistant messages to their runs

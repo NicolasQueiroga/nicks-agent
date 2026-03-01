@@ -92,7 +92,8 @@ export function RunsPage() {
   const { data: stats } = useQuery({
     queryKey: ['runs', 'stats', createdAfter],
     queryFn: () => api.runs.stats({ created_after: createdAfter }),
-    refetchInterval: 30000, // Refresh every 30s
+    staleTime: 1000 * 60, // 1 minute
+    // No auto-refetch - user can click Refresh button
   })
 
   // Fetch runs
@@ -106,7 +107,9 @@ export function RunsPage() {
         offset,
       }),
     placeholderData: keepPreviousData,
-    refetchInterval: statusFilter === 'running' || statusFilter === 'queued' ? 5000 : 30000,
+    staleTime: 1000 * 30, // 30 seconds
+    // Only auto-refetch for active runs
+    refetchInterval: statusFilter === 'running' || statusFilter === 'queued' ? 5000 : false,
   })
 
   // Get count for pagination

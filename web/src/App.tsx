@@ -14,8 +14,10 @@ import { Loader2 } from 'lucide-react'
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 1000 * 60, // 1 minute
+      staleTime: 1000 * 60 * 5, // 5 minutes - reduce unnecessary refetches
+      gcTime: 1000 * 60 * 10, // 10 minutes garbage collection
       retry: 1,
+      refetchOnWindowFocus: false, // Don't refetch on tab focus
     },
   },
 })
