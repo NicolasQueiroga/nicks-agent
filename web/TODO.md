@@ -55,6 +55,13 @@
 - [x] ChatMessage component with run details
 - [x] EventTimeline component
 - [x] ErrorBoundary component
+- [x] CopyButton component with visual feedback
+
+### UX Polish
+- [x] Copy button feedback (checkmark + "Copied!" for 2s)
+- [x] Fix infinite loading spinner on empty threads
+- [x] User message text color in playground (dark mode)
+- [x] Event timeline filter labels (show full labels, no duplicates)
 
 ### Performance & Code Quality
 - [x] Code splitting for routes (lazy loading)

@@ -7,6 +7,7 @@ A local-first, production-grade chat backend built with FastAPI, PostgreSQL (wit
 - **User System**: Multi-user support with per-user API keys and isolated data
 - **Eternal Conversation**: Each user has a "main thread" for continuous conversation
 - **Simple API**: Just `POST /v1/messages` - no thread management needed
+- **UUIDv7**: Time-ordered IDs for natural sorting and better index performance
 - **SSE Streaming**: Real-time token streaming via Server-Sent Events
 - **Local-first LLM**: Supports Ollama, LM Studio, vLLM with OpenAI fallback
 - **Idempotency**: Prevent duplicate messages with `Idempotency-Key` header
@@ -32,7 +33,7 @@ A local-first, production-grade chat backend built with FastAPI, PostgreSQL (wit
 
 ### Prerequisites
 
-- Python 3.12+
+- Python 3.14+ (for stdlib UUIDv7 support)
 - Node.js 18+ (for admin dashboard)
 - Docker and Docker Compose
 - [uv](https://github.com/astral-sh/uv) (recommended)

@@ -144,7 +144,7 @@ This project implements a **local-first, production-grade chat backend** designe
 ### Core Framework
 | Technology | Version | Purpose |
 |------------|---------|---------|
-| **Python** | 3.12 | Runtime |
+| **Python** | 3.14 | Runtime (stdlib UUIDv7) |
 | **FastAPI** | ≥0.115.0 | Web framework |
 | **Uvicorn** | ≥0.32.0 | ASGI server |
 | **Pydantic** | ≥2.9.0 | Data validation |
@@ -327,6 +327,29 @@ Implements structured logging with:
 ---
 
 ## Database Schema
+
+### UUIDv7 for Primary Keys
+
+All tables use **UUIDv7** (RFC 9562) for primary keys instead of UUIDv4:
+
+```python
+from uuid import uuid7
+
+id: Mapped[str] = mapped_column(
+    UUID(as_uuid=False),
+    primary_key=True,
+    default=lambda: str(uuid7()),
+)
+```
+
+**Benefits:**
+- **Time-ordered**: First 48 bits are Unix timestamp in milliseconds
+- **Natural sorting**: `ORDER BY id` gives chronological order
+- **Better B-tree performance**: Sequential inserts vs random (UUIDv4)
+- **Message ordering**: Messages sort correctly even with same-second timestamps
+- **Standard**: RFC 9562 (May 2024) - official IETF standard
+
+**Example**: Messages in a conversation are now sorted by `ORDER BY id` instead of `ORDER BY created_at`, which correctly handles edge cases where multiple messages have the same timestamp.
 
 ### Entity Relationship Diagram
 
@@ -1251,8 +1274,9 @@ tests/test_threads.py ....                      [100%]
 | PostgreSQL 16 | ✅ | `docker-compose.yml` |
 | pgvector | ✅ | Migration creates extension |
 | Redis 7 | ✅ | `docker-compose.yml` |
-| Python 3.12 | ✅ | `pyproject.toml` |
+| Python 3.14 | ✅ | `pyproject.toml` (stdlib UUIDv7) |
 | uv package manager | ✅ | `pyproject.toml` |
+| UUIDv7 | ✅ | All models use time-ordered UUIDs |
 | **Async** |||
 | FastAPI async | ✅ | All routes are `async def` |
 | SQLAlchemy async | ✅ | `asyncpg` + async session |

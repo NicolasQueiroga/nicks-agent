@@ -81,12 +81,45 @@ Here’s the updated **production-heavyweight TODO**, with the **ephemeral sandb
 * [x] Migration to backfill `message_id` for existing cancelled runs
 * [x] Tests for `/v1/runs/stats` endpoint
 
+### UX Polish & Bug Fixes
+* [x] Copy button feedback (checkmark + "Copied!" state)
+* [x] Fix infinite loading on empty threads
+* [x] User message text color in dark mode
+* [x] Event timeline filter labels (no duplicates)
+
 **Pending:**
 * [ ] Slash commands, file/image/audio upload
 * [ ] Settings page for LLM provider config
 * [ ] Frontend tests (Vitest + React Testing Library)
 
 See `web/TODO.md` for detailed frontend roadmap.
+
+---
+
+## Phase 2.6 — Python 3.14 + UUIDv7 Migration ✅
+
+**Upgraded to Python 3.14 for stdlib UUIDv7 support.**
+
+* [x] Upgrade from Python 3.12 to 3.14
+* [x] Replace `uuid4()` with `uuid7()` across all models (Users, Threads, Messages, Runs, RunEvents)
+* [x] Message ordering now uses `ORDER BY id` (UUIDv7 = natural chronological order)
+* [x] Removed `uuid7` third-party package (using stdlib)
+
+**Benefits:**
+- Time-ordered UUIDs: Messages sort correctly even with same-second timestamps
+- Better B-tree index performance (sequential inserts vs random)
+- Natural sorting: `ORDER BY id` gives chronological order
+- RFC 9562 compliant (official IETF standard)
+
+---
+
+## Phase 2.7 — SQLAlchemy Async Fixes ✅
+
+**Fixed greenlet errors in async SQLAlchemy operations.**
+
+* [x] Use `contains_eager()` when joining Thread in runs list (avoids duplicate JOINs)
+* [x] Refresh user after `update_last_seen()` to prevent expired attribute access
+* [x] Proper eager loading patterns for relationships
 
 ---
 
