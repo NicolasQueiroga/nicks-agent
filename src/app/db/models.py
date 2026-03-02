@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
+from uuid import uuid7
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, func, text
@@ -34,7 +34,7 @@ class User(Base):
     id: Mapped[str] = mapped_column(
         UUID(as_uuid=False),
         primary_key=True,
-        default=lambda: str(uuid4()),
+        default=lambda: str(uuid7()),
     )
     # Identity - at least one should be set
     phone_number: Mapped[str | None] = mapped_column(
@@ -108,7 +108,7 @@ class Thread(Base):
     id: Mapped[str] = mapped_column(
         UUID(as_uuid=False),
         primary_key=True,
-        default=lambda: str(uuid4()),
+        default=lambda: str(uuid7()),
     )
     user_id: Mapped[str | None] = mapped_column(
         UUID(as_uuid=False),
@@ -167,7 +167,7 @@ class Message(Base):
     id: Mapped[str] = mapped_column(
         UUID(as_uuid=False),
         primary_key=True,
-        default=lambda: str(uuid4()),
+        default=lambda: str(uuid7()),
     )
     thread_id: Mapped[str] = mapped_column(
         UUID(as_uuid=False),
@@ -217,7 +217,7 @@ class Run(Base):
     id: Mapped[str] = mapped_column(
         UUID(as_uuid=False),
         primary_key=True,
-        default=lambda: str(uuid4()),
+        default=lambda: str(uuid7()),
     )
     thread_id: Mapped[str] = mapped_column(
         UUID(as_uuid=False),
@@ -333,7 +333,7 @@ class MemoryItem(Base):
     id: Mapped[str] = mapped_column(
         UUID(as_uuid=False),
         primary_key=True,
-        default=lambda: str(uuid4()),
+        default=lambda: str(uuid7()),
     )
     thread_id: Mapped[str | None] = mapped_column(
         UUID(as_uuid=False),
