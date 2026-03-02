@@ -93,7 +93,6 @@ def _build_run_response(run: Run, user_id: str | None = None) -> RunResponse:
     )
 
 
-
 @router.get("/stats")
 async def get_run_stats(
     db: DbSession,
@@ -157,7 +156,13 @@ async def get_run_stats(
             if user is None:
                 return {
                     "total": 0,
-                    "by_status": {"queued": 0, "running": 0, "completed": 0, "failed": 0, "cancelled": 0},
+                    "by_status": {
+                        "queued": 0,
+                        "running": 0,
+                        "completed": 0,
+                        "failed": 0,
+                        "cancelled": 0,
+                    },
                     "avg_duration_ms": None,
                 }
             query = query.where(Thread.user_id == user.id)
