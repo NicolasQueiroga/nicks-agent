@@ -256,7 +256,7 @@ async def list_runs(
         List of runs
     """
     from sqlalchemy import select
-    from sqlalchemy.orm import joinedload
+    from sqlalchemy.orm import contains_eager, joinedload
 
     from app.core.security import is_admin_key
     from app.db.models import Run, Thread
@@ -264,15 +264,36 @@ async def list_runs(
     # Cap limit
     limit = min(limit, 100)
 
-    # Build query
-    query = (
-        select(Run)
-        .options(joinedload(Run.thread))
-        .where(Run.deleted_at.is_(None))
-        .order_by(Run.created_at.desc())
-    )
+    # User filtering requires a JOIN - determine this first
+    needs_join = user_id or not is_admin_key(api_key)
 
-    # Apply filters
+    # Build query with appropriate loading strategy
+    if needs_join:
+        # When joining for filtering, use contains_eager() to load the relationship
+        # from the existing join instead of creating a second join
+        query = (
+            select(Run)
+            .join(Thread, Run.thread_id == Thread.id)
+            .options(contains_eager(Run.thread))
+            .where(Run.deleted_at.is_(None))
+            .order_by(Run.created_at.desc())
+        )
+        if user_id:
+            query = query.where(Thread.user_id == user_id)
+        elif user is None:
+            return []
+        else:
+            query = query.where(Thread.user_id == user.id)
+    else:
+        # Admin without user filter - use joinedload for eager loading
+        query = (
+            select(Run)
+            .options(joinedload(Run.thread))
+            .where(Run.deleted_at.is_(None))
+            .order_by(Run.created_at.desc())
+        )
+
+    # Apply other filters
     if status:
         query = query.where(Run.status == status)
     if thread_id:
@@ -281,17 +302,6 @@ async def list_runs(
         query = query.where(Run.created_at >= created_after)
     if created_before:
         query = query.where(Run.created_at <= created_before)
-
-    # User filtering
-    needs_join = user_id or not is_admin_key(api_key)
-    if needs_join:
-        query = query.join(Thread, Run.thread_id == Thread.id)
-        if user_id:
-            query = query.where(Thread.user_id == user_id)
-        elif not is_admin_key(api_key):
-            if user is None:
-                return []
-            query = query.where(Thread.user_id == user.id)
 
     # Pagination
     query = query.offset(offset).limit(limit)
