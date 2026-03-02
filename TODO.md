@@ -49,28 +49,77 @@ Here’s the updated **production-heavyweight TODO**, with the **ephemeral sandb
 
 **React + TypeScript + Vite admin interface for managing the API.**
 
+### Core Features
 * [x] Authentication & onboarding flow
 * [x] First admin user creation with `is_admin` flag
 * [x] Dashboard with overview stats
-* [x] Users page with pagination, details panel, activate/deactivate
-* [x] Threads page with message viewer and deep linking
-* [x] Runs page with status filtering
-* [x] Playground for testing chat:
-  * [x] SSE streaming with real-time tokens
-  * [x] Send/Stop button toggle
-  * [x] Override running generation
-  * [x] Partial message saving (ChatGPT-style)
-  * [x] Markdown rendering
-  * [x] Auto-resizing textarea
-* [x] URL-based state for shareable links
-* [x] Reusable UI components (Pagination, Dropdown, Dialog)
+* [x] Users page with hierarchical navigation (Users → Threads → Chat)
+* [x] Runs page with table layout, status tabs, time filters
+* [x] Playground with SSE streaming and markdown rendering
+* [x] URL-based state for shareable deep links
+* [x] Promote/demote admin UI
+
+### Run-Centric Dashboard (Scalable for 10M+ users)
+* [x] Server-side `/v1/runs/stats` endpoint for efficient aggregation
+* [x] Table view with status tabs and counts
+* [x] Time range filters (1h, 24h, 7d, 30d, all)
+* [x] Jump to chat context (click run → navigate to message)
+* [x] Smart auto-expand: Failed/cancelled runs expand automatically
+* [x] Event timeline visualization
+* [x] Run retry/cancel actions from chat view
+
+### Performance & Code Quality
+* [x] Code splitting with lazy loading (reduced bundle from 531KB to 307KB)
+* [x] Error boundaries for critical sections
+* [x] React Query with optimized staleTime settings
+* [x] Admin API key bypasses rate limiting
+* [x] Message pagination (50 per page)
+
+### Backend Improvements
+* [x] Added `user_id` to RunResponse for instant navigation
+* [x] Cancelled runs store `message_id` for consistent navigation
+* [x] Migration to backfill `message_id` for existing cancelled runs
+* [x] Tests for `/v1/runs/stats` endpoint
+
+### UX Polish & Bug Fixes
+* [x] Copy button feedback (checkmark + "Copied!" state)
+* [x] Fix infinite loading on empty threads
+* [x] User message text color in dark mode
+* [x] Event timeline filter labels (no duplicates)
 
 **Pending:**
 * [ ] Slash commands, file/image/audio upload
 * [ ] Settings page for LLM provider config
-* [x] Promote/demote admin UI
+* [ ] Frontend tests (Vitest + React Testing Library)
 
 See `web/TODO.md` for detailed frontend roadmap.
+
+---
+
+## Phase 2.6 — Python 3.14 + UUIDv7 Migration ✅
+
+**Upgraded to Python 3.14 for stdlib UUIDv7 support.**
+
+* [x] Upgrade from Python 3.12 to 3.14
+* [x] Replace `uuid4()` with `uuid7()` across all models (Users, Threads, Messages, Runs, RunEvents)
+* [x] Message ordering now uses `ORDER BY id` (UUIDv7 = natural chronological order)
+* [x] Removed `uuid7` third-party package (using stdlib)
+
+**Benefits:**
+- Time-ordered UUIDs: Messages sort correctly even with same-second timestamps
+- Better B-tree index performance (sequential inserts vs random)
+- Natural sorting: `ORDER BY id` gives chronological order
+- RFC 9562 compliant (official IETF standard)
+
+---
+
+## Phase 2.7 — SQLAlchemy Async Fixes ✅
+
+**Fixed greenlet errors in async SQLAlchemy operations.**
+
+* [x] Use `contains_eager()` when joining Thread in runs list (avoids duplicate JOINs)
+* [x] Refresh user after `update_last_seen()` to prevent expired attribute access
+* [x] Proper eager loading patterns for relationships
 
 ---
 

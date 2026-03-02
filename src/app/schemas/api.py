@@ -127,7 +127,7 @@ class MessageResponse(BaseSchema):
     content: str
     status: str = "completed"  # 'completed' or 'partial'
     created_at: datetime
-    metadata: dict[str, Any] | None = Field(default=None, alias="metadata_")
+    metadata: dict[str, Any] | None = Field(default=None, validation_alias="metadata_")
 
 
 # Run schemas
@@ -136,6 +136,7 @@ class RunResponse(BaseSchema):
 
     id: str
     thread_id: str
+    user_id: str | None = None  # Added for efficient navigation
     status: str
     created_at: datetime
     started_at: datetime | None = None
@@ -144,7 +145,7 @@ class RunResponse(BaseSchema):
     retry_count: int = 0
     max_retries: int = 3
     original_run_id: str | None = None
-    metadata: dict[str, Any] | None = Field(default=None, alias="metadata_")
+    metadata: dict[str, Any] | None = Field(default=None, validation_alias="metadata_")
 
 
 class CreateMessageResponse(BaseSchema):
@@ -152,6 +153,26 @@ class CreateMessageResponse(BaseSchema):
 
     message: MessageResponse
     run: RunResponse
+
+
+class RunDetailResponse(RunResponse):
+    """Run response with full context (user, messages, events)."""
+
+    user: UserResponse | None = None
+    input_message: MessageResponse | None = None
+    output_message: MessageResponse | None = None
+    events: list["RunEventResponse"] = Field(default_factory=list)
+
+
+# Run Event schemas
+class RunEventResponse(BaseSchema):
+    """Run event response for timeline visualization."""
+
+    id: int
+    seq: int
+    type: str = Field(description="Event type (e.g., run.created, assistant.token)")
+    data: dict[str, Any] | None = None
+    created_at: datetime
 
 
 # SSE Event schemas

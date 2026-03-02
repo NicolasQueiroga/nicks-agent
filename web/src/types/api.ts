@@ -39,6 +39,7 @@ export interface Message {
 export interface Run {
   id: string
   thread_id: string
+  user_id: string | null // Added for efficient navigation
   status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
   created_at: string
   started_at: string | null
@@ -48,6 +49,21 @@ export interface Run {
   max_retries: number
   original_run_id: string | null
   metadata: Record<string, unknown> | null
+}
+
+export interface RunWithDetails extends Run {
+  user: User | null
+  input_message: Message | null
+  output_message: Message | null
+  events: RunEvent[]
+}
+
+export interface RunEvent {
+  id: number
+  seq: number
+  type: string // run.created, assistant.token, tool.started, etc.
+  data: Record<string, unknown> | null
+  created_at: string
 }
 
 export interface HealthResponse {

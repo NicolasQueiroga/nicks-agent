@@ -1,200 +1,260 @@
-import { useState, useEffect } from 'react'
-import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
-import {
-  RefreshCw,
-  XCircle,
-  RotateCcw,
-  Filter,
-  ChevronDown,
-  Clock,
-  CheckCircle,
-  AlertCircle,
-  Loader2,
-  Ban,
-  Copy,
-} from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { useMemo } from 'react'
+import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query'
+import { RefreshCw, ChevronDown, Activity, Loader2, ExternalLink, Filter } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { ConfirmDialog } from '@/components/ui/dialog'
+import { Card, CardContent } from '@/components/ui/card'
 import { Dropdown, DropdownItem } from '@/components/ui/dropdown'
 import { Pagination } from '@/components/ui/pagination'
 import { usePagination } from '@/hooks/usePagination'
 import { api } from '@/api/client'
+import { runStatusConfig, formatDuration, formatRelativeTime, truncate } from '@/lib/run-utils'
+import { STALE_TIME_1M, STALE_TIME_30S, REFETCH_INTERVAL_LIST } from '@/lib/constants'
 import type { Run } from '@/types/api'
 
-const STATUS_OPTIONS = [
-  { value: '', label: 'All Statuses' },
-  { value: 'queued', label: 'Queued' },
-  { value: 'running', label: 'Running' },
-  { value: 'completed', label: 'Completed' },
-  { value: 'failed', label: 'Failed' },
-  { value: 'cancelled', label: 'Cancelled' },
+const TIME_RANGES = [
+  { value: '1h', label: 'Last hour', hours: 1 },
+  { value: '24h', label: 'Last 24 hours', hours: 24 },
+  { value: '7d', label: 'Last 7 days', hours: 24 * 7 },
+  { value: '30d', label: 'Last 30 days', hours: 24 * 30 },
+  { value: 'all', label: 'All time', hours: null },
 ]
 
-const statusConfig: Record<
-  string,
+const STATUS_TABS = [
+  { value: '', label: 'All', icon: Activity },
   {
-    icon: typeof Clock
-    variant: 'outline' | 'default' | 'success' | 'destructive' | 'secondary'
-    color: string
-    spin?: boolean
-  }
-> = {
-  queued: { icon: Clock, variant: 'outline', color: 'text-muted-foreground' },
-  running: { icon: Loader2, variant: 'default', color: 'text-blue-400', spin: true },
-  completed: { icon: CheckCircle, variant: 'success', color: 'text-green-400' },
-  failed: { icon: AlertCircle, variant: 'destructive', color: 'text-red-400' },
-  cancelled: { icon: Ban, variant: 'secondary', color: 'text-muted-foreground' },
-}
+    value: 'failed',
+    label: 'Failed',
+    icon: runStatusConfig.failed.icon,
+    color: runStatusConfig.failed.color,
+  },
+  {
+    value: 'running',
+    label: 'Running',
+    icon: runStatusConfig.running.icon,
+    color: runStatusConfig.running.color,
+  },
+  {
+    value: 'queued',
+    label: 'Queued',
+    icon: runStatusConfig.queued.icon,
+    color: runStatusConfig.queued.color,
+  },
+  {
+    value: 'completed',
+    label: 'Completed',
+    icon: runStatusConfig.completed.icon,
+    color: runStatusConfig.completed.color,
+  },
+  {
+    value: 'cancelled',
+    label: 'Cancelled',
+    icon: runStatusConfig.cancelled.icon,
+    color: runStatusConfig.cancelled.color,
+  },
+]
 
 export function RunsPage() {
-  const [selectedRun, setSelectedRun] = useState<Run | null>(null)
-  const [confirmCancel, setConfirmCancel] = useState<Run | null>(null)
-  const [confirmRetry, setConfirmRetry] = useState<Run | null>(null)
+  const navigate = useNavigate()
   const queryClient = useQueryClient()
-
-  const { page, limit, offset, setPage, setLimit, getParam, setParam, setParams } = usePagination({
-    defaultLimit: 20,
-  })
+  const { page, limit, offset, setPage, getParam, setParams } = usePagination({ defaultLimit: 50 })
 
   const statusFilter = getParam('status') || ''
-  const threadFilter = getParam('thread_id') || ''
+  const timeRange = getParam('time') || '24h'
 
-  const { data: runsCount } = useQuery({
-    queryKey: ['runs', 'count', statusFilter, threadFilter],
-    queryFn: () =>
-      api.runs.count({
-        status: statusFilter || undefined,
-        thread_id: threadFilter || undefined,
-      }),
-    placeholderData: keepPreviousData,
+  // Calculate time filter (memoized to avoid impure Date.now() during render)
+  const timeConfig = TIME_RANGES.find((t) => t.value === timeRange)
+  const createdAfter = useMemo(() => {
+    if (!timeConfig?.hours) return undefined
+    return new Date(Date.now() - timeConfig.hours * 60 * 60 * 1000).toISOString()
+  }, [timeConfig?.hours])
+
+  // Fetch stats for tabs
+  const { data: stats } = useQuery({
+    queryKey: ['runs', 'stats', createdAfter],
+    queryFn: () => api.runs.stats({ created_after: createdAfter }),
+    staleTime: STALE_TIME_1M,
   })
 
+  // Fetch runs
   const {
     data: runs,
     isLoading,
     refetch,
   } = useQuery({
-    queryKey: ['runs', statusFilter, threadFilter, limit, offset],
+    queryKey: ['runs', 'list', statusFilter, createdAfter, page, limit],
     queryFn: () =>
       api.runs.list({
         status: statusFilter || undefined,
-        thread_id: threadFilter || undefined,
+        created_after: createdAfter,
         limit,
         offset,
       }),
-    refetchInterval: 10000, // Auto-refresh every 10s
     placeholderData: keepPreviousData,
+    staleTime: STALE_TIME_30S,
+    refetchInterval:
+      statusFilter === 'running' || statusFilter === 'queued' ? REFETCH_INTERVAL_LIST : false,
   })
 
-  const totalPages = Math.ceil((runsCount?.count || 0) / limit)
+  // Get count for pagination
+  const totalCount = statusFilter
+    ? stats?.by_status?.[statusFilter as keyof typeof stats.by_status] || 0
+    : stats?.total || 0
+  const totalPages = Math.ceil(totalCount / limit)
 
-  // Reset to page 1 if current page exceeds total pages
-  useEffect(() => {
-    if (totalPages > 0 && page > totalPages) {
-      setPage(totalPages)
-    }
-  }, [totalPages, page, setPage])
-
-  const cancelMutation = useMutation({
-    mutationFn: api.runs.cancel,
-    onSuccess: () => {
-      setConfirmCancel(null)
-      queryClient.invalidateQueries({ queryKey: ['runs'] })
-    },
-  })
-
-  const retryMutation = useMutation({
-    mutationFn: api.runs.retry,
-    onSuccess: () => {
-      setConfirmRetry(null)
-      queryClient.invalidateQueries({ queryKey: ['runs'] })
-    },
-  })
-
-  const getStatusConfig = (status: Run['status']) => statusConfig[status] || statusConfig.queued
-
-  const copyRunLink = (run: Run) => {
-    const url = new URL(window.location.href)
-    url.searchParams.set('run', run.id)
-    navigator.clipboard.writeText(url.toString())
+  const handleStatusChange = (status: string) => {
+    setParams({ status: status || null, page: null })
   }
 
-  // Check if a specific run is selected via URL
-  const urlRunId = getParam('run')
-  const { data: urlRun } = useQuery({
-    queryKey: ['run', urlRunId],
-    queryFn: () => api.runs.get(urlRunId!),
-    enabled: !!urlRunId && !selectedRun,
-  })
+  const handleTimeChange = (time: string) => {
+    setParams({ time: time || null, page: null })
+  }
 
-  // Show URL-specified run if no run is selected
-  const displayRun = selectedRun || urlRun || null
+  const handleRefresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['runs'] })
+    refetch()
+  }
+
+  const jumpToChat = (run: Run) => {
+    const params = new URLSearchParams()
+
+    if (run.user_id) {
+      params.set('user', run.user_id)
+    }
+    params.set('thread', run.thread_id)
+
+    // message_id points to the assistant message produced by this run
+    const metadata = run.metadata
+    if (metadata?.message_id) {
+      params.set('message', metadata.message_id as string)
+    }
+
+    navigate(`/users?${params.toString()}`)
+  }
+
+  const currentTimeLabel = TIME_RANGES.find((t) => t.value === timeRange)?.label || 'All time'
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
+      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold">Runs</h1>
-          <p className="text-muted-foreground">
-            Monitor and manage generation runs ({runsCount?.count || 0} total)
-          </p>
+          <h1 className="text-3xl font-bold flex items-center gap-2">
+            <Activity className="h-8 w-8" />
+            Runs Monitor
+          </h1>
+          <p className="text-muted-foreground">System-wide run monitoring and triage</p>
         </div>
-        <Button variant="outline" onClick={() => refetch()}>
-          <RefreshCw className="mr-2 h-4 w-4" />
-          Refresh
-        </Button>
+        <div className="flex items-center gap-2">
+          {/* Time Range Filter */}
+          <Dropdown
+            trigger={
+              <Button variant="outline" size="sm" className="min-w-[140px] justify-between">
+                <Filter className="h-4 w-4 mr-2" />
+                {currentTimeLabel}
+                <ChevronDown className="h-4 w-4 ml-2" />
+              </Button>
+            }
+          >
+            {TIME_RANGES.map((range) => (
+              <DropdownItem
+                key={range.value}
+                onClick={() => handleTimeChange(range.value)}
+                className={timeRange === range.value ? 'bg-muted' : ''}
+              >
+                {range.label}
+              </DropdownItem>
+            ))}
+          </Dropdown>
+          <Button variant="outline" size="sm" onClick={handleRefresh}>
+            <RefreshCw className="h-4 w-4 mr-2" />
+            Refresh
+          </Button>
+        </div>
       </div>
 
-      {/* Filters */}
-      <Card>
-        <CardContent className="pt-6">
-          <div className="flex flex-wrap gap-4">
-            <div className="flex items-center gap-2">
-              <Filter className="h-4 w-4 text-muted-foreground" />
-              <span className="text-sm text-muted-foreground">Filters:</span>
+      {/* Stats Cards */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+        <Card className="col-span-2 md:col-span-1">
+          <CardContent className="pt-4">
+            <div className="text-2xl font-bold">{stats?.total?.toLocaleString() || '-'}</div>
+            <p className="text-xs text-muted-foreground">Total Runs</p>
+          </CardContent>
+        </Card>
+        <Card className={stats?.by_status?.failed ? 'border-red-500/50' : ''}>
+          <CardContent className="pt-4">
+            <div className="text-2xl font-bold text-red-500">
+              {stats?.by_status?.failed?.toLocaleString() || '0'}
             </div>
+            <p className="text-xs text-muted-foreground">Failed</p>
+          </CardContent>
+        </Card>
+        <Card className={stats?.by_status?.running ? 'border-blue-500/50' : ''}>
+          <CardContent className="pt-4">
+            <div className="text-2xl font-bold text-blue-500">
+              {stats?.by_status?.running?.toLocaleString() || '0'}
+            </div>
+            <p className="text-xs text-muted-foreground">Running</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="pt-4">
+            <div className="text-2xl font-bold text-green-500">
+              {stats?.by_status?.completed?.toLocaleString() || '0'}
+            </div>
+            <p className="text-xs text-muted-foreground">Completed</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="pt-4">
+            <div className="text-2xl font-bold text-yellow-500">
+              {stats?.by_status?.queued?.toLocaleString() || '0'}
+            </div>
+            <p className="text-xs text-muted-foreground">Queued</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="pt-4">
+            <div className="text-2xl font-bold">
+              {stats?.avg_duration_ms ? `${(stats.avg_duration_ms / 1000).toFixed(1)}s` : '-'}
+            </div>
+            <p className="text-xs text-muted-foreground">Avg Duration</p>
+          </CardContent>
+        </Card>
+      </div>
 
-            <Dropdown
-              trigger={
-                <Button variant="outline" size="sm">
-                  {STATUS_OPTIONS.find((o) => o.value === statusFilter)?.label || 'Status'}
-                  <ChevronDown className="ml-2 h-4 w-4" />
-                </Button>
-              }
-              align="start"
+      {/* Status Tabs */}
+      <div className="flex items-center gap-1 border-b border-border">
+        {STATUS_TABS.map((tab) => {
+          const count = tab.value
+            ? stats?.by_status?.[tab.value as keyof typeof stats.by_status]
+            : stats?.total
+          const isActive = statusFilter === tab.value
+
+          return (
+            <button
+              key={tab.value}
+              onClick={() => handleStatusChange(tab.value)}
+              className={`flex items-center gap-2 px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+                isActive
+                  ? 'border-primary text-foreground'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+              }`}
             >
-              {STATUS_OPTIONS.map((option) => (
-                <DropdownItem
-                  key={option.value}
-                  onClick={() => setParams({ status: option.value || null, page: null })}
-                >
-                  {option.label}
-                </DropdownItem>
-              ))}
-            </Dropdown>
-
-            <Input
-              placeholder="Filter by thread ID..."
-              value={threadFilter}
-              onChange={(e) => setParams({ thread_id: e.target.value || null, page: null })}
-              className="h-8 w-64"
-            />
-
-            {(statusFilter || threadFilter) && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setParams({ status: null, thread_id: null, page: null })}
-              >
-                Clear filters
-              </Button>
-            )}
-          </div>
-        </CardContent>
-      </Card>
+              <tab.icon
+                className={`h-4 w-4 ${tab.color || ''} ${tab.value === 'running' && isActive ? 'animate-spin' : ''}`}
+              />
+              {tab.label}
+              {count !== undefined && count > 0 && (
+                <Badge variant={isActive ? 'default' : 'secondary'} className="text-xs">
+                  {count.toLocaleString()}
+                </Badge>
+              )}
+            </button>
+          )
+        })}
+      </div>
 
       {/* Runs Table */}
       <Card>
@@ -202,110 +262,93 @@ export function RunsPage() {
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
-                <tr className="border-b border-border">
-                  <th className="px-6 py-3 text-left text-sm font-medium text-muted-foreground">
+                <tr className="border-b border-border bg-muted/30">
+                  <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                     Status
                   </th>
-                  <th className="px-6 py-3 text-left text-sm font-medium text-muted-foreground">
-                    Run ID
+                  <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    Input Preview
                   </th>
-                  <th className="px-6 py-3 text-left text-sm font-medium text-muted-foreground">
-                    Thread
-                  </th>
-                  <th className="px-6 py-3 text-left text-sm font-medium text-muted-foreground">
-                    Created
-                  </th>
-                  <th className="px-6 py-3 text-left text-sm font-medium text-muted-foreground">
+                  <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                     Duration
                   </th>
-                  <th className="px-6 py-3 text-right text-sm font-medium text-muted-foreground">
-                    Actions
+                  <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    Time
+                  </th>
+                  <th className="px-4 py-3 text-right text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    Action
                   </th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-border">
                 {isLoading ? (
                   <tr>
-                    <td colSpan={6} className="px-6 py-8 text-center text-muted-foreground">
-                      Loading runs...
+                    <td colSpan={5} className="px-4 py-12 text-center">
+                      <Loader2 className="h-6 w-6 animate-spin mx-auto text-muted-foreground" />
+                      <p className="mt-2 text-sm text-muted-foreground">Loading runs...</p>
                     </td>
                   </tr>
-                ) : !runs || runs.length === 0 ? (
+                ) : runs?.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-6 py-8 text-center text-muted-foreground">
-                      No runs found
+                    <td colSpan={5} className="px-4 py-12 text-center text-muted-foreground">
+                      <Activity className="h-12 w-12 mx-auto mb-4 opacity-20" />
+                      <p>No runs found</p>
+                      <p className="text-sm mt-1">Try adjusting your filters</p>
                     </td>
                   </tr>
                 ) : (
-                  runs.map((run) => {
-                    const config = getStatusConfig(run.status)
+                  runs?.map((run) => {
+                    const config = runStatusConfig[run.status] || runStatusConfig.queued
                     const StatusIcon = config.icon
-                    const duration =
-                      run.finished_at && run.started_at
-                        ? Math.round(
-                            (new Date(run.finished_at).getTime() -
-                              new Date(run.started_at).getTime()) /
-                              1000
-                          )
-                        : null
+                    const triggerText = run.metadata?.trigger_message_id ? 'Click to view' : '-'
 
                     return (
                       <tr
                         key={run.id}
-                        className={`border-b border-border hover:bg-muted/50 cursor-pointer ${
-                          displayRun?.id === run.id ? 'bg-muted/50' : ''
-                        }`}
-                        onClick={() => {
-                          setSelectedRun(run)
-                          setParam('run', run.id)
-                        }}
+                        className="hover:bg-muted/30 transition-colors cursor-pointer"
+                        onClick={() => jumpToChat(run)}
                       >
-                        <td className="px-6 py-4">
-                          <Badge variant={config.variant} className="gap-1">
-                            <StatusIcon
-                              className={`h-3 w-3 ${config.color} ${config.spin ? 'animate-spin' : ''}`}
-                            />
-                            {run.status}
-                          </Badge>
-                        </td>
-                        <td className="px-6 py-4">
-                          <code className="text-sm">{run.id.slice(0, 8)}...</code>
-                        </td>
-                        <td className="px-6 py-4">
-                          <code className="text-sm text-muted-foreground">
-                            {run.thread_id.slice(0, 8)}...
-                          </code>
-                        </td>
-                        <td className="px-6 py-4 text-sm text-muted-foreground">
-                          {new Date(run.created_at).toLocaleString()}
-                        </td>
-                        <td className="px-6 py-4 text-sm text-muted-foreground">
-                          {duration !== null ? `${duration}s` : '-'}
-                        </td>
-                        <td className="px-6 py-4 text-right">
+                        <td className="px-4 py-3">
                           <div
-                            className="flex justify-end gap-1"
-                            onClick={(e) => e.stopPropagation()}
+                            className={`inline-flex items-center gap-2 px-2 py-1 rounded ${config.bgColor}`}
                           >
-                            {(run.status === 'queued' || run.status === 'running') && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setConfirmCancel(run)}
-                              >
-                                <XCircle className="h-4 w-4" />
-                              </Button>
-                            )}
-                            {run.status === 'failed' && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setConfirmRetry(run)}
-                              >
-                                <RotateCcw className="h-4 w-4" />
-                              </Button>
-                            )}
+                            <StatusIcon
+                              className={`h-4 w-4 ${config.color} ${run.status === 'running' ? 'animate-spin' : ''}`}
+                            />
+                            <span className={`text-sm font-medium ${config.color}`}>
+                              {run.status}
+                            </span>
                           </div>
+                          {run.error && (
+                            <p className="mt-1 text-xs text-red-500 truncate max-w-[200px]">
+                              {truncate(run.error, 40)}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <p className="text-sm text-muted-foreground">{triggerText}</p>
+                          <p className="text-xs text-muted-foreground/60 font-mono">
+                            {run.id.slice(0, 12)}...
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 text-sm">
+                          {formatDuration(run.started_at, run.finished_at) || '-'}
+                        </td>
+                        <td className="px-4 py-3 text-sm text-muted-foreground">
+                          {formatRelativeTime(run.created_at)}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label="Jump to chat"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              jumpToChat(run)
+                            }}
+                          >
+                            <ExternalLink className="h-4 w-4" />
+                          </Button>
                         </td>
                       </tr>
                     )
@@ -316,122 +359,19 @@ export function RunsPage() {
           </div>
 
           {/* Pagination */}
-          {(totalPages > 0 || (runsCount?.count ?? 0) > 0) && (
+          {totalPages > 1 && (
             <div className="border-t border-border p-4">
               <Pagination
                 page={page}
                 totalPages={totalPages}
-                totalItems={runsCount?.count ?? 0}
+                totalItems={totalCount}
                 limit={limit}
                 onPageChange={setPage}
-                onLimitChange={setLimit}
               />
             </div>
           )}
         </CardContent>
       </Card>
-
-      {/* Run Details Panel */}
-      {displayRun && (
-        <Card>
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-lg">Run Details</CardTitle>
-              <div className="flex gap-2">
-                <Button variant="outline" size="sm" onClick={() => copyRunLink(displayRun)}>
-                  <Copy className="mr-2 h-4 w-4" />
-                  Copy Link
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setSelectedRun(null)
-                    setParam('run', null)
-                  }}
-                >
-                  Close
-                </Button>
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              <div>
-                <p className="text-sm text-muted-foreground">Run ID</p>
-                <p className="break-all font-mono text-sm">{displayRun.id}</p>
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">Thread ID</p>
-                <p className="break-all font-mono text-sm">{displayRun.thread_id}</p>
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">Status</p>
-                <Badge variant={getStatusConfig(displayRun.status).variant}>
-                  {displayRun.status}
-                </Badge>
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">Created</p>
-                <p className="text-sm">{new Date(displayRun.created_at).toLocaleString()}</p>
-              </div>
-              {displayRun.started_at && (
-                <div>
-                  <p className="text-sm text-muted-foreground">Started</p>
-                  <p className="text-sm">{new Date(displayRun.started_at).toLocaleString()}</p>
-                </div>
-              )}
-              {displayRun.finished_at && (
-                <div>
-                  <p className="text-sm text-muted-foreground">Finished</p>
-                  <p className="text-sm">{new Date(displayRun.finished_at).toLocaleString()}</p>
-                </div>
-              )}
-              <div>
-                <p className="text-sm text-muted-foreground">Retries</p>
-                <p className="text-sm">
-                  {displayRun.retry_count} / {displayRun.max_retries}
-                </p>
-              </div>
-              {displayRun.original_run_id && (
-                <div>
-                  <p className="text-sm text-muted-foreground">Original Run</p>
-                  <p className="break-all font-mono text-sm">{displayRun.original_run_id}</p>
-                </div>
-              )}
-              {displayRun.error && (
-                <div className="md:col-span-2 lg:col-span-3">
-                  <p className="text-sm text-muted-foreground">Error</p>
-                  <p className="text-sm text-destructive">{displayRun.error}</p>
-                </div>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Cancel Confirmation */}
-      <ConfirmDialog
-        open={!!confirmCancel}
-        onOpenChange={(open) => !open && setConfirmCancel(null)}
-        title="Cancel Run?"
-        description="This will attempt to cancel the run. The cancellation may take a moment to complete."
-        confirmText="Cancel Run"
-        variant="destructive"
-        onConfirm={() => confirmCancel && cancelMutation.mutate(confirmCancel.id)}
-        loading={cancelMutation.isPending}
-      />
-
-      {/* Retry Confirmation */}
-      <ConfirmDialog
-        open={!!confirmRetry}
-        onOpenChange={(open) => !open && setConfirmRetry(null)}
-        title="Retry Run?"
-        description={`This will create a new run to retry the failed generation. Retry ${(confirmRetry?.retry_count || 0) + 1} of ${confirmRetry?.max_retries || 3}.`}
-        confirmText="Retry"
-        onConfirm={() => confirmRetry && retryMutation.mutate(confirmRetry.id)}
-        loading={retryMutation.isPending}
-      />
     </div>
   )
 }

@@ -396,7 +396,7 @@ async def list_messages(
     result = await db.execute(
         select(Message)
         .where(Message.thread_id == thread_id)
-        .order_by(Message.created_at)
+        .order_by(Message.id)  # UUIDv7 is time-ordered, so this gives correct order
         .offset(offset)
         .limit(limit)
     )

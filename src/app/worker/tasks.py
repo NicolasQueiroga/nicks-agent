@@ -1,13 +1,17 @@
 """Celery tasks for background processing."""
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from celery import Task
 from celery.exceptions import SoftTimeLimitExceeded
+from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.db.models import Run
+from app.db.session import get_db_context
 from app.worker.celery_app import celery_app
 
 logger = get_logger(__name__)
@@ -180,3 +184,41 @@ def enqueue_generation(run_id: str, thread_id: str) -> str:
     )
 
     return task.id
+
+
+@celery_app.task(
+    name="app.worker.tasks.prune_old_runs",
+    queue="default",
+)
+def prune_old_runs() -> dict[str, Any]:
+    """
+    Soft delete runs older than retention period.
+
+    Sets deleted_at on runs older than event_retention_days.
+    Hard deletion can be added later if needed.
+    """
+    cutoff = datetime.now(UTC) - timedelta(days=settings.event_retention_days)
+
+    async def _soft_delete() -> int:
+        async with get_db_context() as db:
+            result = await db.execute(
+                select(Run).where(Run.created_at < cutoff).where(Run.deleted_at.is_(None))
+            )
+            runs = result.scalars().all()
+            for run in runs:
+                run.deleted_at = datetime.now(UTC)
+            await db.commit()
+            return len(runs)
+
+    deleted_count = _run_async(_soft_delete())
+
+    logger.info(
+        "prune_old_runs_completed",
+        deleted_count=deleted_count,
+        cutoff=cutoff.isoformat(),
+    )
+
+    return {
+        "deleted": deleted_count,
+        "cutoff": cutoff.isoformat(),
+    }

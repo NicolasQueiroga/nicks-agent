@@ -5,7 +5,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.json import json_dumps
 from app.core.logging import get_logger, set_request_id
-from app.core.security import get_client_identifier
+from app.core.security import get_client_identifier, is_admin_key
 from app.services.redis_ratelimit import check_rate_limit
 
 logger = get_logger(__name__)
@@ -63,10 +63,25 @@ class RateLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
-        # Extract API key from headers
+        # Extract API key from headers or query params
         headers = dict(scope.get("headers", []))
         api_key_header = headers.get(b"x-api-key")
         api_key = api_key_header.decode() if api_key_header else None
+
+        # Also check query params for api_key (used by SSE endpoints where
+        # browsers can't set custom headers). SECURITY: these keys appear in
+        # proxy access logs - production deployments must configure log redaction.
+        if not api_key:
+            query_string = scope.get("query_string", b"").decode()
+            for param in query_string.split("&"):
+                if param.startswith("api_key="):
+                    api_key = param.split("=", 1)[1]
+                    break
+
+        # Skip rate limiting for admin API key
+        if api_key and is_admin_key(api_key):
+            await self.app(scope, receive, send)
+            return
 
         # Build a minimal Request for get_client_identifier
         request = Request(scope)

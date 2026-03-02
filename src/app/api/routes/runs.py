@@ -1,7 +1,7 @@
 """Run endpoints with SSE streaming."""
 
-import asyncio
 from datetime import UTC, datetime
+from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
@@ -10,14 +10,19 @@ from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
 from app.api.deps import ApiKey, CurrentUser, DbSession
-from app.core.config import settings
 from app.core.json import json_dumps
 from app.core.logging import get_logger
 from app.core.security import is_admin_key
-from app.db.models import Message, Run
-from app.schemas import RunResponse
+from app.db.models import Message, Run, RunEvent
+from app.schemas import (
+    MessageResponse,
+    RunDetailResponse,
+    RunEventResponse,
+    RunResponse,
+    UserResponse,
+)
 from app.services.chat_runner import start_generation_task
-from app.services.redis_events import stream_events
+from app.services.redis_events import get_events_from_db, stream_events, stream_exists
 from app.services.run_lock import request_cancellation
 
 logger = get_logger(__name__)
@@ -46,7 +51,12 @@ async def _verify_run_access(
     Raises:
         HTTPException: If run not found or unauthorized
     """
-    result = await db.execute(select(Run).options(joinedload(Run.thread)).where(Run.id == run_id))
+    result = await db.execute(
+        select(Run)
+        .options(joinedload(Run.thread))
+        .where(Run.id == run_id)
+        .where(Run.deleted_at.is_(None))
+    )
     run = result.scalar_one_or_none()
 
     if run is None:
@@ -61,11 +71,16 @@ async def _verify_run_access(
     return run
 
 
-def _build_run_response(run: Run) -> RunResponse:
+def _build_run_response(run: Run, user_id: str | None = None) -> RunResponse:
     """Build a RunResponse from a Run model."""
+    # Get user_id from thread if available and not provided
+    if user_id is None and run.thread is not None:
+        user_id = run.thread.user_id
+
     return RunResponse(
         id=run.id,
         thread_id=run.thread_id,
+        user_id=user_id,
         status=run.status,
         created_at=run.created_at,
         started_at=run.started_at,
@@ -78,22 +93,94 @@ def _build_run_response(run: Run) -> RunResponse:
     )
 
 
-def calculate_retry_delay(retry_count: int) -> float:
+@router.get("/stats")
+async def get_run_stats(
+    db: DbSession,
+    api_key: ApiKey,
+    user: CurrentUser,
+    user_id: str | None = None,
+    created_after: datetime | None = None,
+    created_before: datetime | None = None,
+) -> dict[str, Any]:
     """
-    Calculate delay for retry using exponential backoff.
+    Get run statistics with counts by status.
 
-    Formula: min(base * (exponential_base ^ retry_count), max_delay)
+    Efficient single query for dashboard stats.
 
     Args:
-        retry_count: Current retry attempt (0-indexed)
+        db: Database session
+        api_key: API key
+        user: The current user (or None for admin)
+        user_id: Filter by user ID (admin only)
+        created_after: Only count runs created after this time
+        created_before: Only count runs created before this time
 
     Returns:
-        Delay in seconds
+        Statistics with total count and breakdown by status
     """
-    delay = settings.run_retry_base_delay_seconds * (
-        settings.run_retry_exponential_base**retry_count
-    )
-    return min(delay, settings.run_retry_max_delay_seconds)
+    from sqlalchemy import case, func
+
+    from app.db.models import Thread
+
+    # Base query with conditional counts per status
+    query = select(
+        func.count(Run.id).label("total"),
+        func.count(case((Run.status == "queued", 1))).label("queued"),
+        func.count(case((Run.status == "running", 1))).label("running"),
+        func.count(case((Run.status == "completed", 1))).label("completed"),
+        func.count(case((Run.status == "failed", 1))).label("failed"),
+        func.count(case((Run.status == "cancelled", 1))).label("cancelled"),
+        func.avg(
+            case(
+                (
+                    Run.started_at.is_not(None) & Run.finished_at.is_not(None),
+                    func.extract("epoch", Run.finished_at - Run.started_at) * 1000,
+                )
+            )
+        ).label("avg_duration_ms"),
+    ).where(Run.deleted_at.is_(None))
+
+    # Time filters
+    if created_after:
+        query = query.where(Run.created_at >= created_after)
+    if created_before:
+        query = query.where(Run.created_at <= created_before)
+
+    # User filtering
+    needs_join = user_id or not is_admin_key(api_key)
+    if needs_join:
+        query = query.join(Thread, Run.thread_id == Thread.id)
+        if user_id:
+            query = query.where(Thread.user_id == user_id)
+        elif not is_admin_key(api_key):
+            if user is None:
+                return {
+                    "total": 0,
+                    "by_status": {
+                        "queued": 0,
+                        "running": 0,
+                        "completed": 0,
+                        "failed": 0,
+                        "cancelled": 0,
+                    },
+                    "avg_duration_ms": None,
+                }
+            query = query.where(Thread.user_id == user.id)
+
+    result = await db.execute(query)
+    row = result.one()
+
+    return {
+        "total": row.total or 0,
+        "by_status": {
+            "queued": row.queued or 0,
+            "running": row.running or 0,
+            "completed": row.completed or 0,
+            "failed": row.failed or 0,
+            "cancelled": row.cancelled or 0,
+        },
+        "avg_duration_ms": round(row.avg_duration_ms, 2) if row.avg_duration_ms else None,
+    }
 
 
 @router.get("/count")
@@ -103,23 +190,36 @@ async def count_runs(
     user: CurrentUser,
     status: str | None = None,
     thread_id: str | None = None,
+    user_id: str | None = None,
+    created_after: datetime | None = None,
+    created_before: datetime | None = None,
 ) -> dict[str, int]:
     """Count total runs with optional filters."""
     from sqlalchemy import func
 
     from app.db.models import Thread
 
-    query = select(func.count(Run.id))
+    query = select(func.count(Run.id)).where(Run.deleted_at.is_(None))
 
     if status:
         query = query.where(Run.status == status)
     if thread_id:
         query = query.where(Run.thread_id == thread_id)
+    if created_after:
+        query = query.where(Run.created_at >= created_after)
+    if created_before:
+        query = query.where(Run.created_at <= created_before)
 
-    if not is_admin_key(api_key):
-        if user is None:
-            return {"count": 0}
-        query = query.join(Thread).where(Thread.user_id == user.id)
+    # Join Thread for user filtering
+    needs_join = user_id or not is_admin_key(api_key)
+    if needs_join:
+        query = query.join(Thread)
+        if user_id:
+            query = query.where(Thread.user_id == user_id)
+        elif not is_admin_key(api_key):
+            if user is None:
+                return {"count": 0}
+            query = query.where(Thread.user_id == user.id)
 
     result = await db.execute(query)
     count = result.scalar() or 0
@@ -134,6 +234,9 @@ async def list_runs(
     user: CurrentUser,
     status: str | None = None,
     thread_id: str | None = None,
+    user_id: str | None = None,
+    created_after: datetime | None = None,
+    created_before: datetime | None = None,
     limit: int = 50,
     offset: int = 0,
 ) -> list[RunResponse]:
@@ -148,6 +251,9 @@ async def list_runs(
         user: The current user (or None for admin)
         status: Filter by status (queued, running, completed, failed, cancelled)
         thread_id: Filter by thread ID
+        user_id: Filter by user ID (admin only)
+        created_after: Only return runs created after this time
+        created_before: Only return runs created before this time
         limit: Max results (default 50, max 100)
         offset: Pagination offset
 
@@ -155,7 +261,7 @@ async def list_runs(
         List of runs
     """
     from sqlalchemy import select
-    from sqlalchemy.orm import joinedload
+    from sqlalchemy.orm import contains_eager, joinedload
 
     from app.core.security import is_admin_key
     from app.db.models import Run, Thread
@@ -163,20 +269,44 @@ async def list_runs(
     # Cap limit
     limit = min(limit, 100)
 
-    # Build query
-    query = select(Run).options(joinedload(Run.thread)).order_by(Run.created_at.desc())
+    # User filtering requires a JOIN - determine this first
+    needs_join = user_id or not is_admin_key(api_key)
 
-    # Apply filters
+    # Build query with appropriate loading strategy
+    if needs_join:
+        # When joining for filtering, use contains_eager() to load the relationship
+        # from the existing join instead of creating a second join
+        query = (
+            select(Run)
+            .join(Thread, Run.thread_id == Thread.id)
+            .options(contains_eager(Run.thread))
+            .where(Run.deleted_at.is_(None))
+            .order_by(Run.created_at.desc())
+        )
+        if user_id:
+            query = query.where(Thread.user_id == user_id)
+        elif user is None:
+            return []
+        else:
+            query = query.where(Thread.user_id == user.id)
+    else:
+        # Admin without user filter - use joinedload for eager loading
+        query = (
+            select(Run)
+            .options(joinedload(Run.thread))
+            .where(Run.deleted_at.is_(None))
+            .order_by(Run.created_at.desc())
+        )
+
+    # Apply other filters
     if status:
         query = query.where(Run.status == status)
     if thread_id:
         query = query.where(Run.thread_id == thread_id)
-
-    # Non-admin can only see their own runs
-    if not is_admin_key(api_key):
-        if user is None:
-            return []
-        query = query.join(Thread).where(Thread.user_id == user.id)
+    if created_after:
+        query = query.where(Run.created_at >= created_after)
+    if created_before:
+        query = query.where(Run.created_at <= created_before)
 
     # Pagination
     query = query.offset(offset).limit(limit)
@@ -214,6 +344,142 @@ async def get_run(
     """
     run = await _verify_run_access(db, run_id, api_key, user)
     return _build_run_response(run)
+
+
+@router.get("/{run_id}/details", response_model=RunDetailResponse)
+async def get_run_details(
+    run_id: str,
+    db: DbSession,
+    api_key: ApiKey,
+    user: CurrentUser,
+) -> RunDetailResponse:
+    """
+    Get detailed run information including user, messages, and events.
+
+    This endpoint returns everything needed to display a run card:
+    - Run metadata (status, timing, etc.)
+    - User who owns the thread
+    - Input message (the trigger message)
+    - Output message (the assistant's response)
+    - Events (without tokens for performance)
+
+    Args:
+        run_id: The run identifier
+        db: Database session
+        api_key: API key
+        user: The current user (or None for admin)
+
+    Returns:
+        Run with full context
+
+    Raises:
+        HTTPException: If run not found or unauthorized
+    """
+    from app.db.models import Thread
+
+    # Verify access and get run with thread
+    run = await _verify_run_access(db, run_id, api_key, user)
+
+    # Get thread and user
+    thread_result = await db.execute(
+        select(Thread).options(joinedload(Thread.user)).where(Thread.id == run.thread_id)
+    )
+    thread = thread_result.scalar_one_or_none()
+    thread_user = thread.user if thread else None
+
+    # Get input message (trigger_message_id from run metadata)
+    input_message = None
+    trigger_id = run.metadata_.get("trigger_message_id") if run.metadata_ else None
+    if trigger_id:
+        result = await db.execute(select(Message).where(Message.id == trigger_id))
+        input_message = result.scalar_one_or_none()
+
+    # Get output message (assistant message with run_id in metadata)
+    output_message = None
+    result = await db.execute(
+        select(Message)
+        .where(Message.thread_id == run.thread_id)
+        .where(Message.role == "assistant")
+        .where(Message.metadata_["run_id"].astext == run_id)
+    )
+    output_message = result.scalar_one_or_none()
+
+    # Get events (without tokens)
+    events_result = await db.execute(
+        select(RunEvent)
+        .where(RunEvent.run_id == run_id)
+        .where(RunEvent.type != "assistant.token")
+        .order_by(RunEvent.seq)
+    )
+    events = events_result.scalars().all()
+
+    # Build user response with null guard
+    user_response = None
+    if thread_user is not None:
+        user_response = UserResponse(
+            id=thread_user.id,
+            phone_number=thread_user.phone_number,
+            email=thread_user.email,
+            display_name=thread_user.display_name,
+            timezone=thread_user.timezone,
+            is_active=thread_user.is_active,
+            is_admin=thread_user.is_admin,
+            created_at=thread_user.created_at,
+            updated_at=thread_user.updated_at,
+            last_seen_at=thread_user.last_seen_at,
+        )
+
+    # Build message responses with null guards
+    input_msg_response = None
+    if input_message is not None:
+        input_msg_response = MessageResponse(
+            id=input_message.id,
+            thread_id=input_message.thread_id,
+            role=input_message.role,
+            content=input_message.content,
+            status=input_message.status,
+            created_at=input_message.created_at,
+            metadata=input_message.metadata_,
+        )
+
+    output_msg_response = None
+    if output_message is not None:
+        output_msg_response = MessageResponse(
+            id=output_message.id,
+            thread_id=output_message.thread_id,
+            role=output_message.role,
+            content=output_message.content,
+            status=output_message.status,
+            created_at=output_message.created_at,
+            metadata=output_message.metadata_,
+        )
+
+    return RunDetailResponse(
+        id=run.id,
+        thread_id=run.thread_id,
+        status=run.status,
+        created_at=run.created_at,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+        error=run.error,
+        retry_count=run.retry_count,
+        max_retries=run.max_retries,
+        original_run_id=run.original_run_id,
+        metadata=run.metadata_,
+        user=user_response,
+        input_message=input_msg_response,
+        output_message=output_msg_response,
+        events=[
+            RunEventResponse(
+                id=event.id,
+                seq=event.seq,
+                type=event.type,
+                data=event.data,
+                created_at=event.created_at,
+            )
+            for event in events
+        ],
+    )
 
 
 @router.post("/{run_id}/cancel", response_model=RunResponse)
@@ -326,22 +592,14 @@ async def retry_run(
             detail="No user message found to retry.",
         )
 
-    # Calculate backoff delay
-    delay = calculate_retry_delay(current_retry_count)
-
     logger.info(
         "run_retry_scheduled",
         original_run_id=original_id,
         failed_run_id=run_id,
         retry_count=current_retry_count + 1,
-        delay_seconds=delay,
     )
 
-    # Wait for backoff delay
-    if delay > 0:
-        await asyncio.sleep(delay)
-
-    # Create new retry run
+    # Create new retry run (backoff is handled by the worker, not the API handler)
     new_run = Run(
         id=str(uuid4()),
         thread_id=run.thread_id,
@@ -369,6 +627,57 @@ async def retry_run(
     )
 
     return _build_run_response(new_run)
+
+
+@router.get("/{run_id}/events/list", response_model=list[RunEventResponse])
+async def list_run_events(
+    run_id: str,
+    db: DbSession,
+    api_key: ApiKey,
+    user: CurrentUser,
+    include_tokens: bool = False,
+) -> list[RunEventResponse]:
+    """
+    Get all events for a run as JSON (for dashboard visualization).
+
+    By default, excludes assistant.token events for performance.
+    Set include_tokens=true to include all events.
+
+    Args:
+        run_id: The run identifier
+        db: Database session
+        api_key: API key
+        user: The current user (or None for admin)
+        include_tokens: Whether to include assistant.token events
+
+    Returns:
+        List of run events
+    """
+    # Verify access
+    await _verify_run_access(db, run_id, api_key, user)
+
+    # Build query
+    query = select(RunEvent).where(RunEvent.run_id == run_id)
+
+    # Filter out tokens by default (too many events)
+    if not include_tokens:
+        query = query.where(RunEvent.type != "assistant.token")
+
+    query = query.order_by(RunEvent.seq)
+
+    result = await db.execute(query)
+    events = result.scalars().all()
+
+    return [
+        RunEventResponse(
+            id=event.id,
+            seq=event.seq,
+            type=event.type,
+            data=event.data,
+            created_at=event.created_at,
+        )
+        for event in events
+    ]
 
 
 @router.get("/{run_id}/events")
@@ -421,8 +730,40 @@ async def stream_run_events(
     logger.info("sse_stream_started", run_id=run_id, last_id=last_id)
 
     async def event_generator():
-        """Generate SSE events from Redis stream."""
+        """Generate SSE events from Redis stream with DB fallback."""
         try:
+            # If Redis stream is missing, fall back to DB replay
+            if not await stream_exists(run_id):
+                logger.info("sse_stream_fallback_db", run_id=run_id)
+
+                # Parse last_id to extract sequence number for DB replay
+                last_seq = 0
+                if last_id and last_id.startswith("db-"):
+                    try:
+                        db_event_id = int(last_id.replace("db-", ""))
+                        result = await db.execute(
+                            select(RunEvent.seq).where(
+                                RunEvent.id == db_event_id, RunEvent.run_id == run_id
+                            )
+                        )
+                        last_seq = result.scalar() or 0
+                    except Exception:
+                        last_seq = 0
+
+                db_events = await get_events_from_db(db, run_id, after_seq=last_seq)
+                for event in db_events:
+                    event_type = event.get("type", "message")
+                    event_data = json_dumps(event.get("data", {}))
+                    entry_id = event.get("id", "db-0")
+                    yield f"id: {entry_id}\n"
+                    yield f"event: {event_type}\n"
+                    yield f"data: {event_data}\n\n"
+
+                    if await request.is_disconnected():
+                        logger.info("sse_client_disconnected", run_id=run_id)
+                        return
+
+            # Stream from Redis for real-time events
             async for entry_id, event in stream_events(
                 run_id,
                 last_id=last_id,

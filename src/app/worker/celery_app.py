@@ -1,6 +1,7 @@
 """Celery application configuration."""
 
 from celery import Celery
+from celery.schedules import crontab
 
 from app.core.config import settings
 
@@ -39,4 +40,11 @@ celery_app.conf.update(
     },
     # Default queue
     task_default_queue="default",
+    # Periodic tasks (Celery Beat)
+    beat_schedule={
+        "prune-old-runs": {
+            "task": "app.worker.tasks.prune_old_runs",
+            "schedule": crontab(hour=3, minute=0),  # Daily at 03:00 UTC
+        },
+    },
 )

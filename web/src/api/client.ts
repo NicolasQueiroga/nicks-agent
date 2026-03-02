@@ -4,6 +4,8 @@ import type {
   Thread,
   Message,
   Run,
+  RunWithDetails,
+  RunEvent,
   HealthResponse,
   CreateUserRequest,
   CreateThreadRequest,
@@ -138,27 +140,73 @@ export const messages = {
     }),
 }
 
+// Run stats response type
+interface RunStats {
+  total: number
+  by_status: {
+    queued: number
+    running: number
+    completed: number
+    failed: number
+    cancelled: number
+  }
+  avg_duration_ms: number | null
+}
+
 // Runs
 export const runs = {
-  list: (params?: { status?: string; thread_id?: string; limit?: number; offset?: number }) => {
+  list: (params?: {
+    status?: string
+    thread_id?: string
+    user_id?: string
+    created_after?: string
+    created_before?: string
+    limit?: number
+    offset?: number
+  }) => {
     const searchParams = new URLSearchParams()
     if (params?.status) searchParams.set('status', params.status)
     if (params?.thread_id) searchParams.set('thread_id', params.thread_id)
+    if (params?.user_id) searchParams.set('user_id', params.user_id)
+    if (params?.created_after) searchParams.set('created_after', params.created_after)
+    if (params?.created_before) searchParams.set('created_before', params.created_before)
     if (params?.limit) searchParams.set('limit', params.limit.toString())
     if (params?.offset) searchParams.set('offset', params.offset.toString())
     const qs = searchParams.toString()
     return request<Run[]>(`/v1/runs${qs ? `?${qs}` : ''}`)
   },
-  count: (params?: { status?: string; thread_id?: string }) => {
+  count: (params?: {
+    status?: string
+    thread_id?: string
+    user_id?: string
+    created_after?: string
+    created_before?: string
+  }) => {
     const searchParams = new URLSearchParams()
     if (params?.status) searchParams.set('status', params.status)
     if (params?.thread_id) searchParams.set('thread_id', params.thread_id)
+    if (params?.user_id) searchParams.set('user_id', params.user_id)
+    if (params?.created_after) searchParams.set('created_after', params.created_after)
+    if (params?.created_before) searchParams.set('created_before', params.created_before)
     const qs = searchParams.toString()
     return request<{ count: number }>(`/v1/runs/count${qs ? `?${qs}` : ''}`)
   },
+  stats: (params?: { user_id?: string; created_after?: string; created_before?: string }) => {
+    const searchParams = new URLSearchParams()
+    if (params?.user_id) searchParams.set('user_id', params.user_id)
+    if (params?.created_after) searchParams.set('created_after', params.created_after)
+    if (params?.created_before) searchParams.set('created_before', params.created_before)
+    const qs = searchParams.toString()
+    return request<RunStats>(`/v1/runs/stats${qs ? `?${qs}` : ''}`)
+  },
   get: (id: string) => request<Run>(`/v1/runs/${id}`),
+  details: (id: string) => request<RunWithDetails>(`/v1/runs/${id}/details`),
   cancel: (id: string) => request<Run>(`/v1/runs/${id}/cancel`, { method: 'POST' }),
   retry: (id: string) => request<Run>(`/v1/runs/${id}/retry`, { method: 'POST' }),
+  events: (id: string, includeTokens = false) => {
+    const params = includeTokens ? '?include_tokens=true' : ''
+    return request<RunEvent[]>(`/v1/runs/${id}/events/list${params}`)
+  },
 }
 
 export const api = {

@@ -73,7 +73,7 @@ wait-healthy: ## Wait for postgres and redis to be healthy
 run: ## Run FastAPI server (reload mode)
 	uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
-dev: up wait-healthy run ## Start services and run server
+dev: up wait-healthy migrate run ## Start services, run migrations, and start server
 
 ##@ Celery
 worker: ## Run Celery worker

@@ -428,11 +428,17 @@ export function PlaygroundPage() {
                     } ${message.status === 'partial' ? 'opacity-70 border-l-2 border-amber-500' : ''}`}
                   >
                     <div
-                      className={`prose prose-sm dark:prose-invert max-w-none ${message.status === 'partial' ? 'italic' : ''} ${message.role === 'user' ? 'prose-invert' : ''}`}
+                      className={`prose prose-sm max-w-none ${message.status === 'partial' ? 'italic' : ''} ${
+                        message.role === 'user'
+                          ? '[&>*]:text-primary-foreground'
+                          : 'dark:prose-invert'
+                      }`}
                     >
                       <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
                     </div>
-                    <p className="mt-1 text-xs opacity-50">
+                    <p
+                      className={`mt-1 text-xs ${message.role === 'user' ? 'text-primary-foreground/60' : 'text-muted-foreground'}`}
+                    >
                       {new Date(message.created_at).toLocaleTimeString()}
                       {message.status === 'partial' && ' (interrupted)'}
                     </p>

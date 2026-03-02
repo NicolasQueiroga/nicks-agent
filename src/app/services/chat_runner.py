@@ -251,6 +251,17 @@ async def run_generation(
                     "provider": provider_name,
                 },
             )
+            # Persist run.completed event
+            await _stage_event_to_db(
+                db,
+                run_id,
+                seq + 1,
+                "run.completed",
+                {
+                    "message_id": assistant_message.id,
+                    "provider": provider_name,
+                },
+            )
 
             # Update run to completed
             await _update_run_status(
@@ -320,9 +331,29 @@ async def run_generation(
                         content_length=len(assistant_content),
                     )
 
-                await _update_run_status(
-                    db, run_id, "cancelled", error="Cancelled by user", finished=True
+                    # Store message_id in run metadata so we can link to it
+                    await _update_run_status(
+                        db,
+                        run_id,
+                        "cancelled",
+                        error="Cancelled by user",
+                        finished=True,
+                        metadata={"message_id": partial_message.id},
+                    )
+                else:
+                    # No partial message to save
+                    await _update_run_status(
+                        db, run_id, "cancelled", error="Cancelled by user", finished=True
+                    )
+                # Persist run.cancelled event
+                await _stage_event_to_db(
+                    db,
+                    run_id,
+                    seq + 1,
+                    "run.cancelled",
+                    {"partial_content_length": len(assistant_content)},
                 )
+                await db.commit()
         except Exception as db_error:
             logger.error("run_status_update_failed", run_id=run_id, error=str(db_error))
 
@@ -341,6 +372,15 @@ async def run_generation(
         try:
             async with get_db_context() as db:
                 await _update_run_status(db, run_id, "failed", error=str(e), finished=True)
+                # Persist run.failed event
+                await _stage_event_to_db(
+                    db,
+                    run_id,
+                    seq + 1,
+                    "run.failed",
+                    {"error": str(e)},
+                )
+                await db.commit()
         except Exception as db_error:
             logger.error("run_status_update_failed", run_id=run_id, error=str(db_error))
 
@@ -421,6 +461,7 @@ async def cleanup_stale_runs() -> None:
         result = await db.execute(
             update(Run)
             .where(Run.status.in_(["queued", "running"]))
+            .where(Run.deleted_at.is_(None))
             .values(
                 status="failed",
                 error="Server restarted before completion",
@@ -487,6 +528,7 @@ async def _periodic_run_cleanup(
                             ),
                         )
                     )
+                    .where(Run.deleted_at.is_(None))
                     .values(
                         status="failed",
                         error=f"Stale run timeout (queued>{queued_timeout}s / running>{running_timeout}s)",

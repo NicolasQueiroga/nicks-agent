@@ -61,8 +61,9 @@ async def get_current_user(
                 headers={"WWW-Authenticate": "ApiKey"},
             )
 
-        # Update last seen (fire and forget, don't wait)
+        # Update last seen and refresh user to avoid expired attribute errors
         await update_last_seen(db, user.id)
+        await db.refresh(user)
         return user
 
     # Should not reach here if verify_api_key is working correctly
