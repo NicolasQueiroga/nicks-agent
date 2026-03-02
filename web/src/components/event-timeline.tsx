@@ -127,17 +127,17 @@ function getEventConfig(type: string) {
 function formatTimestamp(timestamp: string, baseTime?: string): string {
   const date = new Date(timestamp)
   if (!baseTime) {
-    return date.toLocaleTimeString([], { 
-      hour: '2-digit', 
-      minute: '2-digit', 
+    return date.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
       second: '2-digit',
     })
   }
-  
+
   const base = new Date(baseTime)
   const diff = date.getTime() - base.getTime()
   const seconds = diff / 1000
-  
+
   if (seconds < 60) {
     return `+${seconds.toFixed(3)}s`
   }
@@ -156,7 +156,7 @@ function EventNode({ event, baseTime, isLast, forceExpanded }: EventNodeProps) {
   const config = getEventConfig(event.type)
   const Icon = config.icon
   const hasData = event.data && Object.keys(event.data).length > 0
-  
+
   // Sync with forceExpanded prop
   useEffect(() => {
     if (forceExpanded !== undefined) {
@@ -174,13 +174,17 @@ function EventNode({ event, baseTime, isLast, forceExpanded }: EventNodeProps) {
 
   // For token events, show a condensed view
   const isTokenEvent = event.type === 'assistant.token'
-  const tokenContent = isTokenEvent ? (event.data?.token || event.data?.content || '') as string : ''
+  const tokenContent = isTokenEvent
+    ? ((event.data?.token || event.data?.content || '') as string)
+    : ''
 
   return (
     <div className="relative flex gap-3">
       {/* Timeline connector */}
       <div className="flex flex-col items-center">
-        <div className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${config.bgColor}`}>
+        <div
+          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${config.bgColor}`}
+        >
           <Icon className={`h-3 w-3 ${config.color}`} />
         </div>
         {!isLast && <div className="w-px flex-1 bg-border min-h-[8px]" />}
@@ -195,13 +199,12 @@ function EventNode({ event, baseTime, isLast, forceExpanded }: EventNodeProps) {
               className={`flex items-center gap-1 text-sm font-medium shrink-0 ${hasData ? 'cursor-pointer hover:text-foreground' : ''}`}
               disabled={!hasData}
             >
-              {hasData && (
-                isExpanded ? (
+              {hasData &&
+                (isExpanded ? (
                   <ChevronDown className="h-3 w-3" />
                 ) : (
                   <ChevronRight className="h-3 w-3" />
-                )
-              )}
+                ))}
               <span className="text-xs">{config.label}</span>
             </button>
             {isTokenEvent && tokenContent && (
@@ -234,7 +237,10 @@ function EventNode({ event, baseTime, isLast, forceExpanded }: EventNodeProps) {
           <p className="mt-1 text-xs text-muted-foreground truncate">
             {Object.entries(event.data)
               .slice(0, 2)
-              .map(([k, v]) => `${k}: ${typeof v === 'string' ? v.slice(0, 30) : JSON.stringify(v).slice(0, 30)}`)
+              .map(
+                ([k, v]) =>
+                  `${k}: ${typeof v === 'string' ? v.slice(0, 30) : JSON.stringify(v).slice(0, 30)}`
+              )
               .join(', ')}
             {Object.keys(event.data).length > 2 && '...'}
           </p>
@@ -257,10 +263,7 @@ function EventNode({ event, baseTime, isLast, forceExpanded }: EventNodeProps) {
   )
 }
 
-export function EventTimeline({
-  events,
-  isLoading,
-}: EventTimelineProps) {
+export function EventTimeline({ events, isLoading }: EventTimelineProps) {
   const [expandAll, setExpandAll] = useState(false)
   const [filterType, setFilterType] = useState<string | null>(null)
 
@@ -363,10 +366,7 @@ export function EventTimeline({
         {baseTime && filteredEvents.length > 0 && (
           <span>
             Duration:{' '}
-            {formatTimestamp(
-              filteredEvents[filteredEvents.length - 1].created_at,
-              baseTime
-            )}
+            {formatTimestamp(filteredEvents[filteredEvents.length - 1].created_at, baseTime)}
           </span>
         )}
       </div>

@@ -15,9 +15,9 @@ interface CopyButtonProps {
  * Button that copies text to clipboard with visual feedback.
  * Shows a checkmark for 2 seconds after copying.
  */
-export function CopyButton({ 
-  text, 
-  variant = 'ghost', 
+export function CopyButton({
+  text,
+  variant = 'ghost',
   size = 'icon',
   className = '',
   label = 'Copy',

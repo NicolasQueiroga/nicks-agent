@@ -31,7 +31,7 @@ export class ErrorBoundary extends Component<Props, State> {
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     // Log error to console in development
     console.error('ErrorBoundary caught an error:', error, errorInfo)
-    
+
     // TODO: Send to error tracking service (Sentry, etc.) in production
   }
 
@@ -68,11 +68,7 @@ export class ErrorBoundary extends Component<Props, State> {
                 <RefreshCw className="h-4 w-4 mr-2" />
                 Try Again
               </Button>
-              <Button 
-                onClick={() => window.location.reload()} 
-                variant="default" 
-                size="sm"
-              >
+              <Button onClick={() => window.location.reload()} variant="default" size="sm">
                 Reload Page
               </Button>
             </div>
@@ -88,12 +84,12 @@ export class ErrorBoundary extends Component<Props, State> {
 /**
  * Smaller inline error fallback for sections that shouldn't crash the whole page.
  */
-export function ErrorFallback({ 
-  message = 'Failed to load', 
-  onRetry 
-}: { 
+export function ErrorFallback({
+  message = 'Failed to load',
+  onRetry,
+}: {
   message?: string
-  onRetry?: () => void 
+  onRetry?: () => void
 }) {
   return (
     <div className="flex flex-col items-center justify-center p-6 text-muted-foreground gap-3">

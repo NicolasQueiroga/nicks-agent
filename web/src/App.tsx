@@ -8,13 +8,21 @@ import { isAuthenticated, hasEmbeddedKey, api } from '@/api/client'
 import { GC_TIME_10M, STALE_TIME_5M } from '@/lib/constants'
 
 // Lazy load pages for code splitting
-const LoginPage = lazy(() => import('@/pages/login').then(m => ({ default: m.LoginPage })))
-const OnboardingPage = lazy(() => import('@/pages/onboarding').then(m => ({ default: m.OnboardingPage })))
-const DashboardPage = lazy(() => import('@/pages/dashboard').then(m => ({ default: m.DashboardPage })))
-const UsersPage = lazy(() => import('@/pages/users').then(m => ({ default: m.UsersPage })))
-const RunsPage = lazy(() => import('@/pages/runs').then(m => ({ default: m.RunsPage })))
-const SettingsPage = lazy(() => import('@/pages/settings').then(m => ({ default: m.SettingsPage })))
-const PlaygroundPage = lazy(() => import('@/pages/playground').then(m => ({ default: m.PlaygroundPage })))
+const LoginPage = lazy(() => import('@/pages/login').then((m) => ({ default: m.LoginPage })))
+const OnboardingPage = lazy(() =>
+  import('@/pages/onboarding').then((m) => ({ default: m.OnboardingPage }))
+)
+const DashboardPage = lazy(() =>
+  import('@/pages/dashboard').then((m) => ({ default: m.DashboardPage }))
+)
+const UsersPage = lazy(() => import('@/pages/users').then((m) => ({ default: m.UsersPage })))
+const RunsPage = lazy(() => import('@/pages/runs').then((m) => ({ default: m.RunsPage })))
+const SettingsPage = lazy(() =>
+  import('@/pages/settings').then((m) => ({ default: m.SettingsPage }))
+)
+const PlaygroundPage = lazy(() =>
+  import('@/pages/playground').then((m) => ({ default: m.PlaygroundPage }))
+)
 
 const queryClient = new QueryClient({
   defaultOptions: {

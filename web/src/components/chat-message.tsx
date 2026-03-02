@@ -52,12 +52,7 @@ function getEventChips(events: Array<{ type: string }>): string[] {
   return chips
 }
 
-export function ChatMessage({
-  message,
-  run,
-  isHighlighted = false,
-  onCopyLink,
-}: ChatMessageProps) {
+export function ChatMessage({ message, run, isHighlighted = false, onCopyLink }: ChatMessageProps) {
   // Smart default: auto-expand failed/cancelled runs
   const shouldAutoExpand = run?.status === 'failed' || run?.status === 'cancelled'
   const [showRunDetails, setShowRunDetails] = useState(shouldAutoExpand)
@@ -73,7 +68,8 @@ export function ChatMessage({
     queryFn: () => api.runs.details(run!.id),
     enabled: showRunDetails && !!run?.id,
     staleTime: STALE_TIME_1M,
-    refetchInterval: run?.status === 'running' || run?.status === 'queued' ? REFETCH_INTERVAL_ACTIVE : false,
+    refetchInterval:
+      run?.status === 'running' || run?.status === 'queued' ? REFETCH_INTERVAL_ACTIVE : false,
   })
 
   // Cancel mutation
@@ -110,7 +106,6 @@ export function ChatMessage({
     }
   }
 
-
   const runConfig = run ? runStatusConfig[run.status] || runStatusConfig.queued : null
   const duration = run ? formatDuration(run.started_at, run.finished_at) : null
   const eventChips = runDetails?.events ? getEventChips(runDetails.events) : []
@@ -127,8 +122,8 @@ export function ChatMessage({
         {/* Avatar */}
         <div
           className={`flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center shadow-sm ${
-            isUser 
-              ? 'bg-gradient-to-br from-primary to-primary/80 text-primary-foreground' 
+            isUser
+              ? 'bg-gradient-to-br from-primary to-primary/80 text-primary-foreground'
               : 'bg-gradient-to-br from-muted to-muted/80 border border-border'
           }`}
         >
@@ -160,7 +155,11 @@ export function ChatMessage({
                 title={linkCopied ? 'Copied!' : 'Copy link to message'}
                 aria-label={linkCopied ? 'Copied!' : 'Copy link to message'}
               >
-                {linkCopied ? <Check className="h-3.5 w-3.5 text-green-500" /> : <Link2 className="h-3.5 w-3.5" />}
+                {linkCopied ? (
+                  <Check className="h-3.5 w-3.5 text-green-500" />
+                ) : (
+                  <Link2 className="h-3.5 w-3.5" />
+                )}
               </Button>
             )}
           </div>
@@ -197,28 +196,20 @@ export function ChatMessage({
                   <span className={`text-sm font-medium ${runConfig.color}`}>
                     {runConfig.label}
                   </span>
-                  {duration && (
-                    <span className="text-xs text-muted-foreground">
-                      {duration}
-                    </span>
-                  )}
-                  
+                  {duration && <span className="text-xs text-muted-foreground">{duration}</span>}
+
                   {/* Event chips preview when collapsed */}
                   {!showRunDetails && eventChips.length > 0 && (
                     <div className="flex items-center gap-1 ml-2">
                       {eventChips.map((chip) => (
-                        <Badge 
-                          key={chip} 
-                          variant="outline" 
-                          className="text-[10px] px-1.5 py-0 h-5"
-                        >
+                        <Badge key={chip} variant="outline" className="text-[10px] px-1.5 py-0 h-5">
                           {chip}
                         </Badge>
                       ))}
                     </div>
                   )}
                 </div>
-                
+
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-muted-foreground">
                     {showRunDetails ? 'Hide details' : 'Show details'}
@@ -237,7 +228,9 @@ export function ChatMessage({
                   {runDetailsLoading ? (
                     <div className="flex items-center justify-center py-8">
                       <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-                      <span className="ml-2 text-sm text-muted-foreground">Loading run details...</span>
+                      <span className="ml-2 text-sm text-muted-foreground">
+                        Loading run details...
+                      </span>
                     </div>
                   ) : runDetails ? (
                     <div className="divide-y divide-border">
@@ -247,8 +240,15 @@ export function ChatMessage({
                           <div>
                             <p className="text-muted-foreground mb-1">Run ID</p>
                             <div className="flex items-center gap-1">
-                              <code className="font-mono text-foreground">{run.id.slice(0, 12)}...</code>
-                              <CopyButton text={run.id} size="sm" className="h-5 w-5 p-0" label="Copy run ID" />
+                              <code className="font-mono text-foreground">
+                                {run.id.slice(0, 12)}...
+                              </code>
+                              <CopyButton
+                                text={run.id}
+                                size="sm"
+                                className="h-5 w-5 p-0"
+                                label="Copy run ID"
+                              />
                             </div>
                           </div>
                           <div>
@@ -264,7 +264,9 @@ export function ChatMessage({
                           {run.retry_count > 0 && (
                             <div>
                               <p className="text-muted-foreground mb-1">Retries</p>
-                              <p className="font-medium">{run.retry_count} / {run.max_retries}</p>
+                              <p className="font-medium">
+                                {run.retry_count} / {run.max_retries}
+                              </p>
                             </div>
                           )}
                         </div>
@@ -328,10 +330,10 @@ export function ChatMessage({
                             </Button>
                           )}
                         </div>
-                        <CopyButton 
-                          text={run.id} 
-                          variant="ghost" 
-                          size="sm" 
+                        <CopyButton
+                          text={run.id}
+                          variant="ghost"
+                          size="sm"
                           className="text-muted-foreground"
                           label="Copy Run ID"
                           showLabel

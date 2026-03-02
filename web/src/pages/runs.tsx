@@ -1,14 +1,7 @@
 import { useNavigate } from 'react-router-dom'
 import { useMemo } from 'react'
 import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query'
-import {
-  RefreshCw,
-  ChevronDown,
-  Activity,
-  Loader2,
-  ExternalLink,
-  Filter,
-} from 'lucide-react'
+import { RefreshCw, ChevronDown, Activity, Loader2, ExternalLink, Filter } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
@@ -30,11 +23,36 @@ const TIME_RANGES = [
 
 const STATUS_TABS = [
   { value: '', label: 'All', icon: Activity },
-  { value: 'failed', label: 'Failed', icon: runStatusConfig.failed.icon, color: runStatusConfig.failed.color },
-  { value: 'running', label: 'Running', icon: runStatusConfig.running.icon, color: runStatusConfig.running.color },
-  { value: 'queued', label: 'Queued', icon: runStatusConfig.queued.icon, color: runStatusConfig.queued.color },
-  { value: 'completed', label: 'Completed', icon: runStatusConfig.completed.icon, color: runStatusConfig.completed.color },
-  { value: 'cancelled', label: 'Cancelled', icon: runStatusConfig.cancelled.icon, color: runStatusConfig.cancelled.color },
+  {
+    value: 'failed',
+    label: 'Failed',
+    icon: runStatusConfig.failed.icon,
+    color: runStatusConfig.failed.color,
+  },
+  {
+    value: 'running',
+    label: 'Running',
+    icon: runStatusConfig.running.icon,
+    color: runStatusConfig.running.color,
+  },
+  {
+    value: 'queued',
+    label: 'Queued',
+    icon: runStatusConfig.queued.icon,
+    color: runStatusConfig.queued.color,
+  },
+  {
+    value: 'completed',
+    label: 'Completed',
+    icon: runStatusConfig.completed.icon,
+    color: runStatusConfig.completed.color,
+  },
+  {
+    value: 'cancelled',
+    label: 'Cancelled',
+    icon: runStatusConfig.cancelled.icon,
+    color: runStatusConfig.cancelled.color,
+  },
 ]
 
 export function RunsPage() {
@@ -60,7 +78,11 @@ export function RunsPage() {
   })
 
   // Fetch runs
-  const { data: runs, isLoading, refetch } = useQuery({
+  const {
+    data: runs,
+    isLoading,
+    refetch,
+  } = useQuery({
     queryKey: ['runs', 'list', statusFilter, createdAfter, page, limit],
     queryFn: () =>
       api.runs.list({
@@ -71,7 +93,8 @@ export function RunsPage() {
       }),
     placeholderData: keepPreviousData,
     staleTime: STALE_TIME_30S,
-    refetchInterval: statusFilter === 'running' || statusFilter === 'queued' ? REFETCH_INTERVAL_LIST : false,
+    refetchInterval:
+      statusFilter === 'running' || statusFilter === 'queued' ? REFETCH_INTERVAL_LIST : false,
   })
 
   // Get count for pagination
@@ -95,18 +118,18 @@ export function RunsPage() {
 
   const jumpToChat = (run: Run) => {
     const params = new URLSearchParams()
-    
+
     if (run.user_id) {
       params.set('user', run.user_id)
     }
     params.set('thread', run.thread_id)
-    
+
     // message_id points to the assistant message produced by this run
     const metadata = run.metadata
     if (metadata?.message_id) {
       params.set('message', metadata.message_id as string)
     }
-    
+
     navigate(`/users?${params.toString()}`)
   }
 
@@ -121,9 +144,7 @@ export function RunsPage() {
             <Activity className="h-8 w-8" />
             Runs Monitor
           </h1>
-          <p className="text-muted-foreground">
-            System-wide run monitoring and triage
-          </p>
+          <p className="text-muted-foreground">System-wide run monitoring and triage</p>
         </div>
         <div className="flex items-center gap-2">
           {/* Time Range Filter */}
@@ -221,7 +242,9 @@ export function RunsPage() {
                   : 'border-transparent text-muted-foreground hover:text-foreground'
               }`}
             >
-              <tab.icon className={`h-4 w-4 ${tab.color || ''} ${tab.value === 'running' && isActive ? 'animate-spin' : ''}`} />
+              <tab.icon
+                className={`h-4 w-4 ${tab.color || ''} ${tab.value === 'running' && isActive ? 'animate-spin' : ''}`}
+              />
               {tab.label}
               {count !== undefined && count > 0 && (
                 <Badge variant={isActive ? 'default' : 'secondary'} className="text-xs">
@@ -277,9 +300,7 @@ export function RunsPage() {
                   runs?.map((run) => {
                     const config = runStatusConfig[run.status] || runStatusConfig.queued
                     const StatusIcon = config.icon
-                    const triggerText = run.metadata?.trigger_message_id
-                      ? 'Click to view'
-                      : '-'
+                    const triggerText = run.metadata?.trigger_message_id ? 'Click to view' : '-'
 
                     return (
                       <tr
@@ -288,7 +309,9 @@ export function RunsPage() {
                         onClick={() => jumpToChat(run)}
                       >
                         <td className="px-4 py-3">
-                          <div className={`inline-flex items-center gap-2 px-2 py-1 rounded ${config.bgColor}`}>
+                          <div
+                            className={`inline-flex items-center gap-2 px-2 py-1 rounded ${config.bgColor}`}
+                          >
                             <StatusIcon
                               className={`h-4 w-4 ${config.color} ${run.status === 'running' ? 'animate-spin' : ''}`}
                             />
@@ -303,9 +326,7 @@ export function RunsPage() {
                           )}
                         </td>
                         <td className="px-4 py-3">
-                          <p className="text-sm text-muted-foreground">
-                            {triggerText}
-                          </p>
+                          <p className="text-sm text-muted-foreground">{triggerText}</p>
                           <p className="text-xs text-muted-foreground/60 font-mono">
                             {run.id.slice(0, 12)}...
                           </p>

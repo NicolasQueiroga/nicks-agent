@@ -1,10 +1,4 @@
-import {
-  Clock,
-  CheckCircle,
-  AlertCircle,
-  Loader2,
-  Ban,
-} from 'lucide-react'
+import { Clock, CheckCircle, AlertCircle, Loader2, Ban } from 'lucide-react'
 
 /**
  * Canonical run status configuration shared across all run-related components.

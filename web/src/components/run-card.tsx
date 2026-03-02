@@ -65,7 +65,8 @@ export function RunCard({
     queryFn: () => api.runs.details(run.id),
     enabled: isExpanded,
     staleTime: STALE_TIME_1M,
-    refetchInterval: run.status === 'running' || run.status === 'queued' ? REFETCH_INTERVAL_ACTIVE : false,
+    refetchInterval:
+      run.status === 'running' || run.status === 'queued' ? REFETCH_INTERVAL_ACTIVE : false,
   })
 
   // Cancel mutation
@@ -104,7 +105,8 @@ export function RunCard({
   }
 
   const userName = details?.user?.display_name || details?.user?.email || 'Unknown'
-  const inputPreview = details?.input_message?.content || run.metadata?.trigger_message_id ? '...' : 'No input'
+  const inputPreview =
+    details?.input_message?.content || run.metadata?.trigger_message_id ? '...' : 'No input'
 
   return (
     <Card
@@ -114,10 +116,7 @@ export function RunCard({
       } ${isExpanded ? 'shadow-md' : 'hover:shadow-sm'}`}
     >
       {/* Collapsed Header - Always Visible */}
-      <button
-        onClick={() => setIsExpanded(!isExpanded)}
-        className="w-full text-left"
-      >
+      <button onClick={() => setIsExpanded(!isExpanded)} className="w-full text-left">
         <CardContent className="py-3 px-4">
           <div className="flex items-center justify-between gap-4">
             {/* Left: Status + Duration */}
@@ -128,9 +127,7 @@ export function RunCard({
                 />
                 <span className={`text-xs font-medium ${config.color}`}>{config.label}</span>
               </div>
-              {duration && (
-                <span className="text-xs text-muted-foreground">{duration}</span>
-              )}
+              {duration && <span className="text-xs text-muted-foreground">{duration}</span>}
             </div>
 
             {/* Center: User + Input Preview */}
@@ -216,9 +213,7 @@ export function RunCard({
                   )}
 
                   {/* Full Timeline */}
-                  {showTimeline && (
-                    <EventTimeline events={details.events} />
-                  )}
+                  {showTimeline && <EventTimeline events={details.events} />}
                 </div>
               )}
 
@@ -229,7 +224,9 @@ export function RunCard({
                     <Bot className="h-3 w-3" />
                     <span>OUTPUT</span>
                     {details.output_message.status === 'partial' && (
-                      <Badge variant="outline" className="text-xs">partial</Badge>
+                      <Badge variant="outline" className="text-xs">
+                        partial
+                      </Badge>
                     )}
                   </div>
                   <div className="bg-muted/50 rounded-lg p-3">
@@ -277,13 +274,12 @@ export function RunCard({
                     Retry ({run.retry_count}/{run.max_retries})
                   </Button>
                 )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={copyLink}
-                  className="text-xs ml-auto"
-                >
-                  {copied ? <Check className="h-3 w-3 mr-1 text-green-500" /> : <Link2 className="h-3 w-3 mr-1" />}
+                <Button variant="ghost" size="sm" onClick={copyLink} className="text-xs ml-auto">
+                  {copied ? (
+                    <Check className="h-3 w-3 mr-1 text-green-500" />
+                  ) : (
+                    <Link2 className="h-3 w-3 mr-1" />
+                  )}
                   {copied ? 'Copied!' : 'Copy Link'}
                 </Button>
               </div>

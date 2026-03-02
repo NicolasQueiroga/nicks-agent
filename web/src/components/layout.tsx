@@ -1,12 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom'
-import {
-  LayoutDashboard,
-  Users,
-  Activity,
-  Settings,
-  LogOut,
-  Terminal,
-} from 'lucide-react'
+import { LayoutDashboard, Users, Activity, Settings, LogOut, Terminal } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 const navigation = [

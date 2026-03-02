@@ -67,7 +67,11 @@ export function UsersPage() {
     staleTime: STALE_TIME_2M,
   })
 
-  const { data: users, isLoading: usersLoading, error: usersError } = useQuery({
+  const {
+    data: users,
+    isLoading: usersLoading,
+    error: usersError,
+  } = useQuery({
     queryKey: ['users', limit, offset],
     queryFn: () => api.users.list({ limit, offset }),
     placeholderData: keepPreviousData,
@@ -83,7 +87,11 @@ export function UsersPage() {
   })
 
   // Fetch threads for selected user with pagination
-  const { data: userThreads, isLoading: threadsLoading, error: threadsError } = useQuery({
+  const {
+    data: userThreads,
+    isLoading: threadsLoading,
+    error: threadsError,
+  } = useQuery({
     queryKey: ['threads', 'user', selectedUserId],
     queryFn: () => api.threads.list({ user_id: selectedUserId!, limit: 50 }),
     enabled: !!selectedUserId,
@@ -91,17 +99,18 @@ export function UsersPage() {
   })
 
   // Fetch initial messages for selected thread (paginated)
-  const { 
-    data: threadMessages, 
+  const {
+    data: threadMessages,
     isLoading: messagesLoading,
     error: messagesError,
   } = useQuery({
     queryKey: ['messages', selectedThreadId, messagePage],
-    queryFn: () => api.messages.list(
-      selectedThreadId!, 
-      MESSAGES_PER_PAGE, 
-      (messagePage - 1) * MESSAGES_PER_PAGE
-    ),
+    queryFn: () =>
+      api.messages.list(
+        selectedThreadId!,
+        MESSAGES_PER_PAGE,
+        (messagePage - 1) * MESSAGES_PER_PAGE
+      ),
     enabled: !!selectedThreadId,
     staleTime: STALE_TIME_30S,
   })
@@ -109,7 +118,7 @@ export function UsersPage() {
   // Sync allMessages with threadMessages
   // Using a ref to track which thread the current allMessages belongs to
   const loadedThreadRef = useRef<string | null>(null)
-  
+
   useEffect(() => {
     // Thread changed - reset
     if (selectedThreadId !== loadedThreadRef.current) {
@@ -117,7 +126,7 @@ export function UsersPage() {
       setAllMessages([])
       setMessagePage(1)
     }
-    
+
     // Populate messages when data arrives
     if (threadMessages && selectedThreadId === loadedThreadRef.current) {
       if (messagePage === 1) {
@@ -149,13 +158,13 @@ export function UsersPage() {
     const getRunMetadata = (run: Run): Record<string, unknown> | null => {
       return run.metadata
     }
-    
+
     // STEP 1: Map completed/failed runs using message_id (definitive mapping)
     // These runs store the assistant message ID they produced in metadata.message_id
     threadRuns.forEach((run) => {
       const metadata = getRunMetadata(run)
       const outputMsgId = metadata?.message_id as string | undefined
-      
+
       if (outputMsgId) {
         const messageExists = allMessages.some((m) => m.id === outputMsgId)
         if (messageExists) {
@@ -163,33 +172,33 @@ export function UsersPage() {
         }
       }
     })
-    
+
     // STEP 2: Map cancelled/failed runs without message_id using trigger_message_id
     // These runs may have produced partial messages before being cancelled
     // Only map to assistant messages that don't already have a mapping
     threadRuns.forEach((run) => {
       const metadata = getRunMetadata(run)
       const hasMessageId = !!metadata?.message_id
-      
+
       // Skip runs that already have message_id (handled in step 1)
       if (hasMessageId) return
-      
+
       // Only process cancelled/failed runs
       if (run.status !== 'cancelled' && run.status !== 'failed') return
-      
+
       const triggerId = metadata?.trigger_message_id as string | undefined
       if (!triggerId) return
-      
+
       // Find the trigger message index
       const triggerIndex = allMessages.findIndex((m) => m.id === triggerId)
       if (triggerIndex === -1) return
-      
+
       // Find the next assistant message after the trigger
       for (let i = triggerIndex + 1; i < allMessages.length; i++) {
         const nextMsg = allMessages[i]
         // Stop if we hit another user message (different conversation turn)
         if (nextMsg.role === 'user') break
-        
+
         if (nextMsg.role === 'assistant' && !messageRunMap.has(nextMsg.id)) {
           messageRunMap.set(nextMsg.id, run)
           break
@@ -206,10 +215,10 @@ export function UsersPage() {
     if (highlightMessage && allMessages.length > 0) {
       // Check if message exists in current messages
       const messageExists = allMessages.some((m) => m.id === highlightMessage)
-      
+
       if (messageExists) {
         setHighlightMessageId(highlightMessage)
-        
+
         // Scroll to the message after a short delay to ensure rendering
         setTimeout(() => {
           const messageEl = messageRefs.current.get(highlightMessage)
@@ -217,7 +226,7 @@ export function UsersPage() {
             messageEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
           }
         }, 100)
-        
+
         // Remove highlight after animation
         const timer = setTimeout(() => {
           setHighlightMessageId(null)
@@ -227,7 +236,7 @@ export function UsersPage() {
             return next
           })
         }, 3000)
-        
+
         return () => clearTimeout(timer)
       }
     }
@@ -404,15 +413,15 @@ export function UsersPage() {
             {selectedThread
               ? selectedThread.title || 'Main Thread'
               : selectedUser
-              ? selectedUser.display_name || 'User'
-              : 'Users'}
+                ? selectedUser.display_name || 'User'
+                : 'Users'}
           </h1>
           <p className="text-muted-foreground">
             {selectedThread
               ? `${allMessages.length} messages loaded`
               : selectedUser
-              ? `${userThreads?.length || 0} threads`
-              : `${usersCount?.count || 0} users`}
+                ? `${userThreads?.length || 0} threads`
+                : `${usersCount?.count || 0} users`}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -438,9 +447,9 @@ export function UsersPage() {
             <div className="flex items-center gap-2 text-red-500">
               <AlertCircle className="h-5 w-5" />
               <span>Error loading data. Please try refreshing the page.</span>
-              <Button 
-                variant="outline" 
-                size="sm" 
+              <Button
+                variant="outline"
+                size="sm"
                 onClick={() => window.location.reload()}
                 className="ml-auto"
               >
@@ -466,8 +475,16 @@ export function UsersPage() {
                 </code>
               </div>
               <div className="flex shrink-0 gap-2">
-                <Button variant="outline" size="sm" onClick={() => copyToClipboard(newUserKey, 'newKey')}>
-                  {copiedId === 'newKey' ? <Check className="mr-2 h-4 w-4 text-green-500" /> : <Copy className="mr-2 h-4 w-4" />}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => copyToClipboard(newUserKey, 'newKey')}
+                >
+                  {copiedId === 'newKey' ? (
+                    <Check className="mr-2 h-4 w-4 text-green-500" />
+                  ) : (
+                    <Copy className="mr-2 h-4 w-4" />
+                  )}
                   {copiedId === 'newKey' ? 'Copied!' : 'Copy'}
                 </Button>
                 <Button variant="ghost" size="sm" onClick={() => setNewUserKey(null)}>
@@ -598,11 +615,21 @@ export function UsersPage() {
                               View Threads
                             </DropdownItem>
                             <DropdownItem onClick={() => copyToClipboard(user.id, `id-${user.id}`)}>
-                              {copiedId === `id-${user.id}` ? <Check className="mr-2 h-4 w-4 text-green-500" /> : <Copy className="mr-2 h-4 w-4" />}
+                              {copiedId === `id-${user.id}` ? (
+                                <Check className="mr-2 h-4 w-4 text-green-500" />
+                              ) : (
+                                <Copy className="mr-2 h-4 w-4" />
+                              )}
                               {copiedId === `id-${user.id}` ? 'Copied!' : 'Copy ID'}
                             </DropdownItem>
-                            <DropdownItem onClick={() => copyLink({ user: user.id }, `link-${user.id}`)}>
-                              {copiedId === `link-${user.id}` ? <Check className="mr-2 h-4 w-4 text-green-500" /> : <Link2 className="mr-2 h-4 w-4" />}
+                            <DropdownItem
+                              onClick={() => copyLink({ user: user.id }, `link-${user.id}`)}
+                            >
+                              {copiedId === `link-${user.id}` ? (
+                                <Check className="mr-2 h-4 w-4 text-green-500" />
+                              ) : (
+                                <Link2 className="mr-2 h-4 w-4" />
+                              )}
                               {copiedId === `link-${user.id}` ? 'Copied!' : 'Copy Link'}
                             </DropdownItem>
                             <DropdownSeparator />
@@ -669,9 +696,7 @@ export function UsersPage() {
                       >
                         <div>
                           <div className="flex items-center gap-2">
-                            <p className="font-medium">
-                              {thread.title || 'Main Thread'}
-                            </p>
+                            <p className="font-medium">{thread.title || 'Main Thread'}</p>
                             {thread.is_main && (
                               <Badge variant="outline" className="text-xs">
                                 Main
@@ -743,7 +768,9 @@ export function UsersPage() {
                 </div>
                 <div className="flex items-center gap-3 text-sm">
                   <Calendar className="h-4 w-4 text-muted-foreground" />
-                  <span>Created {new Date(selectedUser?.created_at || '').toLocaleDateString()}</span>
+                  <span>
+                    Created {new Date(selectedUser?.created_at || '').toLocaleDateString()}
+                  </span>
                 </div>
 
                 {/* Actions */}
@@ -791,9 +818,9 @@ export function UsersPage() {
             <div className="flex-shrink-0 px-4 py-3 border-b border-border bg-muted/30">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                  <Button 
-                    variant="ghost" 
-                    size="sm" 
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     onClick={() => selectThread(null)}
                     className="h-8 w-8 p-0"
                   >
@@ -801,9 +828,7 @@ export function UsersPage() {
                   </Button>
                   <div>
                     <div className="flex items-center gap-2">
-                      <h2 className="font-semibold">
-                        {selectedThread?.title || 'Main Thread'}
-                      </h2>
+                      <h2 className="font-semibold">{selectedThread?.title || 'Main Thread'}</h2>
                       {selectedThread?.is_main && (
                         <Badge variant="secondary" className="text-xs">
                           Main
@@ -822,14 +847,18 @@ export function UsersPage() {
                     copyLink({ user: selectedUserId, thread: selectedThreadId }, 'threadLink')
                   }
                 >
-                  {copiedId === 'threadLink' ? <Check className="h-4 w-4 mr-2 text-green-500" /> : <Link2 className="h-4 w-4 mr-2" />}
+                  {copiedId === 'threadLink' ? (
+                    <Check className="h-4 w-4 mr-2 text-green-500" />
+                  ) : (
+                    <Link2 className="h-4 w-4 mr-2" />
+                  )}
                   {copiedId === 'threadLink' ? 'Copied!' : 'Copy Link'}
                 </Button>
               </div>
             </div>
 
             {/* Chat Messages */}
-            <div 
+            <div
               ref={chatContainerRef}
               className="flex-1 overflow-auto p-6 bg-gradient-to-b from-background to-muted/20"
             >
@@ -873,7 +902,7 @@ export function UsersPage() {
                       </Button>
                     </div>
                   )}
-                  
+
                   {allMessages.map((message) => (
                     <div
                       key={message.id}
