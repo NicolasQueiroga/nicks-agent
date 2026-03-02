@@ -8,15 +8,16 @@ import {
   Link2,
   RotateCcw,
   XCircle,
-  Copy,
   Zap,
   AlertTriangle,
   AlertCircle,
   Loader2,
+  Check,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
+import { CopyButton } from '@/components/ui/copy-button'
 import { EventTimeline } from '@/components/event-timeline'
 import { api } from '@/api/client'
 import { runStatusConfig, formatTime, formatFullTime, formatDuration } from '@/lib/run-utils'
@@ -99,9 +100,16 @@ export function ChatMessage({
     }
   }, [isHighlighted])
 
-  const copyRunId = () => {
-    if (run) navigator.clipboard.writeText(run.id)
+  // Link copy feedback
+  const [linkCopied, setLinkCopied] = useState(false)
+  const handleCopyLink = () => {
+    if (onCopyLink) {
+      onCopyLink()
+      setLinkCopied(true)
+      setTimeout(() => setLinkCopied(false), 2000)
+    }
   }
+
 
   const runConfig = run ? runStatusConfig[run.status] || runStatusConfig.queued : null
   const duration = run ? formatDuration(run.started_at, run.finished_at) : null
@@ -148,11 +156,11 @@ export function ChatMessage({
                 variant="ghost"
                 size="sm"
                 className="h-6 w-6 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
-                onClick={onCopyLink}
-                title="Copy link to message"
-                aria-label="Copy link to message"
+                onClick={handleCopyLink}
+                title={linkCopied ? 'Copied!' : 'Copy link to message'}
+                aria-label={linkCopied ? 'Copied!' : 'Copy link to message'}
               >
-                <Link2 className="h-3.5 w-3.5" />
+                {linkCopied ? <Check className="h-3.5 w-3.5 text-green-500" /> : <Link2 className="h-3.5 w-3.5" />}
               </Button>
             )}
           </div>
@@ -240,15 +248,7 @@ export function ChatMessage({
                             <p className="text-muted-foreground mb-1">Run ID</p>
                             <div className="flex items-center gap-1">
                               <code className="font-mono text-foreground">{run.id.slice(0, 12)}...</code>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-5 w-5 p-0"
-                                onClick={copyRunId}
-                                aria-label="Copy run ID"
-                              >
-                                <Copy className="h-3 w-3" />
-                              </Button>
+                              <CopyButton text={run.id} size="sm" className="h-5 w-5 p-0" label="Copy run ID" />
                             </div>
                           </div>
                           <div>
@@ -328,15 +328,14 @@ export function ChatMessage({
                             </Button>
                           )}
                         </div>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={copyRunId}
+                        <CopyButton 
+                          text={run.id} 
+                          variant="ghost" 
+                          size="sm" 
                           className="text-muted-foreground"
-                        >
-                          <Copy className="h-4 w-4 mr-1.5" />
-                          Copy Run ID
-                        </Button>
+                          label="Copy Run ID"
+                          showLabel
+                        />
                       </div>
                     </div>
                   ) : (

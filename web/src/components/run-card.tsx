@@ -12,6 +12,7 @@ import {
   Bot,
   Zap,
   Link2,
+  Check,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -93,10 +94,13 @@ export function RunCard({
     }
   }, [isHighlighted])
 
+  const [copied, setCopied] = useState(false)
   const copyLink = () => {
     const url = new URL(window.location.href)
     url.searchParams.set('run', run.id)
     navigator.clipboard.writeText(url.toString())
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
   }
 
   const userName = details?.user?.display_name || details?.user?.email || 'Unknown'
@@ -279,8 +283,8 @@ export function RunCard({
                   onClick={copyLink}
                   className="text-xs ml-auto"
                 >
-                  <Link2 className="h-3 w-3 mr-1" />
-                  Copy Link
+                  {copied ? <Check className="h-3 w-3 mr-1 text-green-500" /> : <Link2 className="h-3 w-3 mr-1" />}
+                  {copied ? 'Copied!' : 'Copy Link'}
                 </Button>
               </div>
             </div>

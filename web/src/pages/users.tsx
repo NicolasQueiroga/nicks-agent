@@ -5,6 +5,7 @@ import {
   Plus,
   MoreHorizontal,
   Copy,
+  Check,
   Key,
   Eye,
   Mail,
@@ -304,8 +305,11 @@ export function UsersPage() {
     })
   }
 
-  const copyToClipboard = (text: string) => {
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const copyToClipboard = (text: string, id?: string) => {
     navigator.clipboard.writeText(text)
+    setCopiedId(id || text)
+    setTimeout(() => setCopiedId(null), 2000)
   }
 
   const selectUser = (user: User | null) => {
@@ -340,12 +344,14 @@ export function UsersPage() {
     setAllMessages([])
   }
 
-  const copyLink = (params: Record<string, string>) => {
+  const copyLink = (params: Record<string, string>, id?: string) => {
     const url = new URL(window.location.href)
     Object.entries(params).forEach(([key, value]) => {
       url.searchParams.set(key, value)
     })
     navigator.clipboard.writeText(url.toString())
+    setCopiedId(id || 'link')
+    setTimeout(() => setCopiedId(null), 2000)
   }
 
   // Get selected thread
@@ -460,9 +466,9 @@ export function UsersPage() {
                 </code>
               </div>
               <div className="flex shrink-0 gap-2">
-                <Button variant="outline" size="sm" onClick={() => copyToClipboard(newUserKey)}>
-                  <Copy className="mr-2 h-4 w-4" />
-                  Copy
+                <Button variant="outline" size="sm" onClick={() => copyToClipboard(newUserKey, 'newKey')}>
+                  {copiedId === 'newKey' ? <Check className="mr-2 h-4 w-4 text-green-500" /> : <Copy className="mr-2 h-4 w-4" />}
+                  {copiedId === 'newKey' ? 'Copied!' : 'Copy'}
                 </Button>
                 <Button variant="ghost" size="sm" onClick={() => setNewUserKey(null)}>
                   Dismiss
@@ -591,13 +597,13 @@ export function UsersPage() {
                               <Eye className="mr-2 h-4 w-4" />
                               View Threads
                             </DropdownItem>
-                            <DropdownItem onClick={() => copyToClipboard(user.id)}>
-                              <Copy className="mr-2 h-4 w-4" />
-                              Copy ID
+                            <DropdownItem onClick={() => copyToClipboard(user.id, `id-${user.id}`)}>
+                              {copiedId === `id-${user.id}` ? <Check className="mr-2 h-4 w-4 text-green-500" /> : <Copy className="mr-2 h-4 w-4" />}
+                              {copiedId === `id-${user.id}` ? 'Copied!' : 'Copy ID'}
                             </DropdownItem>
-                            <DropdownItem onClick={() => copyLink({ user: user.id })}>
-                              <Link2 className="mr-2 h-4 w-4" />
-                              Copy Link
+                            <DropdownItem onClick={() => copyLink({ user: user.id }, `link-${user.id}`)}>
+                              {copiedId === `link-${user.id}` ? <Check className="mr-2 h-4 w-4 text-green-500" /> : <Link2 className="mr-2 h-4 w-4" />}
+                              {copiedId === `link-${user.id}` ? 'Copied!' : 'Copy Link'}
                             </DropdownItem>
                             <DropdownSeparator />
                             <DropdownItem onClick={() => setConfirmRegenerate(user)}>
@@ -813,11 +819,11 @@ export function UsersPage() {
                   variant="outline"
                   size="sm"
                   onClick={() =>
-                    copyLink({ user: selectedUserId, thread: selectedThreadId })
+                    copyLink({ user: selectedUserId, thread: selectedThreadId }, 'threadLink')
                   }
                 >
-                  <Link2 className="h-4 w-4 mr-2" />
-                  Copy Link
+                  {copiedId === 'threadLink' ? <Check className="h-4 w-4 mr-2 text-green-500" /> : <Link2 className="h-4 w-4 mr-2" />}
+                  {copiedId === 'threadLink' ? 'Copied!' : 'Copy Link'}
                 </Button>
               </div>
             </div>
@@ -827,7 +833,7 @@ export function UsersPage() {
               ref={chatContainerRef}
               className="flex-1 overflow-auto p-6 bg-gradient-to-b from-background to-muted/20"
             >
-              {(messagesLoading || (messagePage === 1 && allMessages.length === 0 && !messagesError)) ? (
+              {messagesLoading ? (
                 <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-3">
                   <Loader2 className="h-8 w-8 animate-spin" />
                   <p>Loading conversation...</p>

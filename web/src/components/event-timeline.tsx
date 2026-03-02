@@ -11,6 +11,7 @@ import {
   ChevronRight,
   ChevronDown,
   Copy,
+  Check,
   Filter,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -163,9 +164,12 @@ function EventNode({ event, baseTime, isLast, forceExpanded }: EventNodeProps) {
     }
   }, [forceExpanded])
 
+  const [copied, setCopied] = useState(false)
   const copyEventData = (e: React.MouseEvent) => {
     e.stopPropagation()
     navigator.clipboard.writeText(JSON.stringify(event, null, 2))
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
   }
 
   // For token events, show a condensed view
@@ -218,9 +222,9 @@ function EventNode({ event, baseTime, isLast, forceExpanded }: EventNodeProps) {
               size="sm"
               className="h-5 w-5 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
               onClick={copyEventData}
-              title="Copy event JSON"
+              title={copied ? 'Copied!' : 'Copy event JSON'}
             >
-              <Copy className="h-3 w-3" />
+              {copied ? <Check className="h-3 w-3 text-green-500" /> : <Copy className="h-3 w-3" />}
             </Button>
           </div>
         </div>
@@ -307,16 +311,19 @@ export function EventTimeline({
             >
               All ({events.length})
             </Badge>
-            {eventTypes.slice(0, 5).map((type) => (
-              <Badge
-                key={type}
-                variant={filterType === type ? 'default' : 'outline'}
-                className="cursor-pointer text-xs"
-                onClick={() => setFilterType(filterType === type ? null : type)}
-              >
-                {type.split('.')[1] || type}
-              </Badge>
-            ))}
+            {eventTypes.slice(0, 5).map((type) => {
+              const config = getEventConfig(type)
+              return (
+                <Badge
+                  key={type}
+                  variant={filterType === type ? 'default' : 'outline'}
+                  className="cursor-pointer text-xs"
+                  onClick={() => setFilterType(filterType === type ? null : type)}
+                >
+                  {config.label}
+                </Badge>
+              )
+            })}
           </div>
         </div>
         <div className="flex items-center gap-2">
