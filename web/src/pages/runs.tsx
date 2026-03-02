@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router-dom'
+import { useMemo } from 'react'
 import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import {
   RefreshCw,
@@ -44,11 +45,12 @@ export function RunsPage() {
   const statusFilter = getParam('status') || ''
   const timeRange = getParam('time') || '24h'
 
-  // Calculate time filter
+  // Calculate time filter (memoized to avoid impure Date.now() during render)
   const timeConfig = TIME_RANGES.find((t) => t.value === timeRange)
-  const createdAfter = timeConfig?.hours
-    ? new Date(Date.now() - timeConfig.hours * 60 * 60 * 1000).toISOString()
-    : undefined
+  const createdAfter = useMemo(() => {
+    if (!timeConfig?.hours) return undefined
+    return new Date(Date.now() - timeConfig.hours * 60 * 60 * 1000).toISOString()
+  }, [timeConfig?.hours])
 
   // Fetch stats for tabs
   const { data: stats } = useQuery({
