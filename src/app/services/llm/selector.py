@@ -86,7 +86,7 @@ def get_provider() -> LLMProvider:
 
 async def stream_with_fallback(
     messages: list[dict[str, Any]],
-) -> tuple[AsyncIterator[str], str]:
+) -> tuple[AsyncIterator[str], str, str]:
     """
     Stream chat completion with automatic fallback.
 
@@ -97,7 +97,7 @@ async def stream_with_fallback(
         messages: List of message dicts
 
     Returns:
-        Tuple of (token iterator, provider name)
+        Tuple of (token iterator, provider name, model name)
     """
     provider = get_provider()
 
@@ -116,7 +116,7 @@ async def stream_with_fallback(
 
     try:
         iterator = await _try_stream(provider)
-        return iterator, provider.name
+        return iterator, provider.name, provider.model
 
     except (LocalModelUnavailable, StopAsyncIteration) as e:
         logger.warning(
@@ -130,13 +130,13 @@ async def stream_with_fallback(
             logger.info("llm_fallback_activated", provider=_fallback_provider.name)
             try:
                 iterator = await _try_stream(_fallback_provider)
-                return iterator, _fallback_provider.name
+                return iterator, _fallback_provider.name, _fallback_provider.model
             except Exception:
                 pass
 
         # Use stub as last resort
         logger.warning("llm_using_stub", reason="No fallback configured or fallback failed")
-        return _stub_provider.stream_chat(messages), _stub_provider.name
+        return _stub_provider.stream_chat(messages), _stub_provider.name, _stub_provider.model
 
     except Exception as e:
         logger.error(
@@ -149,11 +149,11 @@ async def stream_with_fallback(
         if _fallback_provider is not None:
             try:
                 iterator = await _try_stream(_fallback_provider)
-                return iterator, _fallback_provider.name
+                return iterator, _fallback_provider.name, _fallback_provider.model
             except Exception:
                 pass
 
-        return _stub_provider.stream_chat(messages), _stub_provider.name
+        return _stub_provider.stream_chat(messages), _stub_provider.name, _stub_provider.model
 
 
 async def close_providers() -> None:
