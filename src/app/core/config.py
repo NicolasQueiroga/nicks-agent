@@ -52,7 +52,7 @@ class Settings(BaseSettings):
     llm_cache_ttl: int = Field(default=600)  # 10 minutes
 
     # Short-term memory
-    short_term_memory_size: int = Field(default=50)  # last N messages per thread
+    short_term_memory_size: int = Field(default=15)  # last N messages per thread
 
     # Redis streams
     redis_stream_maxlen: int = Field(default=5000)  # approximate max entries per stream
