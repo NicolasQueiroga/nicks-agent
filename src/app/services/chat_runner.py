@@ -93,23 +93,39 @@ async def run_generation(
     4. Streams tokens from LLM provider
     5. Persists the assistant message
     6. Updates short-term memory
-    7. Emits completion events
+    7. Emits completion events (all meaningful events persisted to DB)
 
     Args:
         run_id: The run identifier
         thread_id: The thread identifier
         use_cache: Whether to check/use cache (default: True)
     """
+    import time
+
     seq = 0
+    generation_start: float | None = None
 
     try:
         async with get_db_context() as db:
             # Check if already completed (idempotency)
-            result = await db.execute(select(Run.status).where(Run.id == run_id))
-            current_status = result.scalar()
+            result = await db.execute(select(Run.status, Run.metadata_).where(Run.id == run_id))
+            row = result.one_or_none()
+            if row is None:
+                logger.error("run_not_found", run_id=run_id)
+                return
+            current_status, run_metadata = row
             if current_status in ("completed", "failed", "cancelled"):
                 logger.info("run_already_finished", run_id=run_id, status=current_status)
                 return
+
+            # Extract trigger info from run metadata (set by POST /v1/messages)
+            trigger_message_id = (run_metadata or {}).get("trigger_message_id")
+
+            # Resolve user_id from thread
+            from app.db.models import Thread
+
+            thread_result = await db.execute(select(Thread.user_id).where(Thread.id == thread_id))
+            user_id: str | None = thread_result.scalar()
 
             # Check if cancellation was requested before we started
             if await is_cancellation_requested(run_id):
@@ -117,24 +133,44 @@ async def run_generation(
                 await _update_run_status(
                     db, run_id, "cancelled", error="Cancelled before start", finished=True
                 )
-                await emit_event(run_id, "run.cancelled", {"run_id": run_id}, 1)
+                cancel_data = {
+                    "run_id": run_id,
+                    "reason": "cancelled_before_start",
+                    "partial_content_length": 0,
+                }
+                await emit_event(run_id, "run.cancelled", cancel_data, 1)
+                await _stage_event_to_db(db, run_id, 1, "run.cancelled", cancel_data)
+                await db.commit()
                 await release_run_lock(thread_id, run_id)
                 await clear_cancellation(run_id)
                 return
 
             # Update status to running
             await _update_run_status(db, run_id, "running", started=True)
+            generation_start = time.monotonic()
 
-            # Emit run.created event
+            # --- Emit run.created (persisted) ---
             seq += 1
-            await emit_event(run_id, "run.created", {"run_id": run_id, "thread_id": thread_id}, seq)
+            created_data = {
+                "run_id": run_id,
+                "thread_id": thread_id,
+                "user_id": user_id,
+                "trigger_message_id": trigger_message_id,
+            }
+            await emit_event(run_id, "run.created", created_data, seq)
+
+            # --- Emit run.started (persisted) ---
+            seq += 1
+            await emit_event(run_id, "run.started", {"run_id": run_id}, seq)
 
             # Get conversation history from Redis (with Postgres fallback)
             messages = await get_or_load_messages(thread_id, db)
             logger.debug("context_loaded", thread_id=thread_id, message_count=len(messages))
 
             # Convert to LLM format
-            llm_messages = [{"role": m["role"], "content": m["content"]} for m in messages]
+            llm_messages: list[dict[str, Any]] = [
+                {"role": m["role"], "content": m["content"]} for m in messages
+            ]
 
             # Check cache
             prompt_hash = compute_prompt_hash(llm_messages)
@@ -144,27 +180,24 @@ async def run_generation(
                 cached_response = await get_cached_response(prompt_hash)
 
             provider_name = "cache"
+            model_name = "cache"
             assistant_content = ""
 
             if cached_response:
-                # Cache hit - emit event and use cached response
+                # --- Cache hit (persisted) ---
                 logger.info("cache_hit", run_id=run_id, prompt_hash=prompt_hash)
                 seq += 1
-                await emit_event(run_id, "run.cache_hit", {"prompt_hash": prompt_hash}, seq)
+                cache_hit_data = {"prompt_hash": prompt_hash, "provider": "cache"}
+                await emit_event(run_id, "llm.cache_hit", cache_hit_data, seq)
 
-                # Emit message created
+                # --- message.created (persisted) ---
                 seq += 1
-                await emit_event(
-                    run_id,
-                    "message.created",
-                    {"role": "assistant", "source": "cache"},
-                    seq,
-                )
+                msg_created_data = {"role": "assistant", "provider": "cache", "model": "cache"}
+                await emit_event(run_id, "message.created", msg_created_data, seq)
 
                 # Stream cached response as tokens (for consistent client behavior)
                 words = cached_response.split(" ")
                 for i, word in enumerate(words):
-                    # Check for cancellation
                     if await is_cancellation_requested(run_id):
                         logger.info("run_cancelled_during_cache_stream", run_id=run_id)
                         raise CancellationError("Run cancelled by user")
@@ -173,26 +206,34 @@ async def run_generation(
                     seq += 1
                     await emit_event(run_id, "assistant.token", {"token": token}, seq)
                     assistant_content += token
-                    # Small delay to avoid overwhelming clients
                     await asyncio.sleep(0.01)
             else:
                 # No cache - stream from LLM
-                token_stream, provider_name = await stream_with_fallback(llm_messages)
+                token_stream, provider_name, model_name = await stream_with_fallback(llm_messages)
 
-                # Emit message created event
+                # --- llm.request (persisted) ---
                 seq += 1
-                await emit_event(
-                    run_id,
-                    "message.created",
-                    {"role": "assistant", "provider": provider_name},
-                    seq,
-                )
+                llm_request_data = {
+                    "provider": provider_name,
+                    "model": model_name,
+                    "message_count": len(llm_messages),
+                    "prompt_hash": prompt_hash,
+                }
+                await emit_event(run_id, "llm.request", llm_request_data, seq)
+
+                # --- message.created (persisted) ---
+                seq += 1
+                msg_created_data = {
+                    "role": "assistant",
+                    "provider": provider_name,
+                    "model": model_name,
+                }
+                await emit_event(run_id, "message.created", msg_created_data, seq)
 
                 # Stream tokens with cancellation check
                 try:
                     token_count = 0
                     async for token in token_stream:
-                        # Check for cancellation every 10 tokens (balance responsiveness vs overhead)
                         token_count += 1
                         if token_count % 10 == 0 and await is_cancellation_requested(run_id):
                             logger.info("run_cancelled_during_stream", run_id=run_id)
@@ -211,12 +252,16 @@ async def run_generation(
                 if assistant_content and provider_name != "stub":
                     await set_cached_response(prompt_hash, assistant_content)
 
-            # Emit completion event
+            # --- assistant.completed (persisted) ---
             seq += 1
             await emit_event(
                 run_id,
                 "assistant.completed",
-                {"content_length": len(assistant_content)},
+                {
+                    "content_length": len(assistant_content),
+                    "provider": provider_name,
+                    "model": model_name,
+                },
                 seq,
             )
 
@@ -225,7 +270,7 @@ async def run_generation(
                 thread_id=thread_id,
                 role="assistant",
                 content=assistant_content,
-                metadata_={"run_id": run_id, "provider": provider_name},
+                metadata_={"run_id": run_id, "provider": provider_name, "model": model_name},
             )
             db.add(assistant_message)
             await db.flush()
@@ -238,8 +283,21 @@ async def run_generation(
                 assistant_content,
             )
 
-            # Save important events to DB for audit
-            await _stage_event_to_db(db, run_id, 1, "run.created", {"thread_id": thread_id})
+            # Calculate duration
+            duration_ms = (
+                int((time.monotonic() - generation_start) * 1000) if generation_start else None
+            )
+
+            # --- Persist all meaningful events to DB ---
+            await _stage_event_to_db(db, run_id, 1, "run.created", created_data)
+            await _stage_event_to_db(db, run_id, 2, "run.started", {"run_id": run_id})
+
+            if cached_response:
+                await _stage_event_to_db(db, run_id, 3, "llm.cache_hit", cache_hit_data)
+            else:
+                await _stage_event_to_db(db, run_id, 3, "llm.request", llm_request_data)
+
+            await _stage_event_to_db(db, run_id, seq, "message.created", msg_created_data)
             await _stage_event_to_db(
                 db,
                 run_id,
@@ -249,19 +307,20 @@ async def run_generation(
                     "message_id": assistant_message.id,
                     "content_length": len(assistant_content),
                     "provider": provider_name,
+                    "model": model_name,
                 },
             )
-            # Persist run.completed event
-            await _stage_event_to_db(
-                db,
-                run_id,
-                seq + 1,
-                "run.completed",
-                {
-                    "message_id": assistant_message.id,
-                    "provider": provider_name,
-                },
-            )
+
+            completed_data = {
+                "run_id": run_id,
+                "message_id": assistant_message.id,
+                "provider": provider_name,
+                "model": model_name,
+                "duration_ms": duration_ms,
+                "input_message_count": len(llm_messages),
+                "output_word_count": len(assistant_content.split()),
+            }
+            await _stage_event_to_db(db, run_id, seq + 1, "run.completed", completed_data)
 
             # Update run to completed
             await _update_run_status(
@@ -271,29 +330,24 @@ async def run_generation(
                 finished=True,
                 metadata={
                     "provider": provider_name,
+                    "model": model_name,
                     "message_id": assistant_message.id,
-                    "token_count": len(assistant_content.split()),
+                    "duration_ms": duration_ms,
+                    "output_word_count": len(assistant_content.split()),
                 },
             )
 
-            # Emit final run.completed event
+            # --- Emit run.completed to SSE ---
             seq += 1
-            await emit_event(
-                run_id,
-                "run.completed",
-                {
-                    "run_id": run_id,
-                    "message_id": assistant_message.id,
-                    "provider": provider_name,
-                },
-                seq,
-            )
+            await emit_event(run_id, "run.completed", completed_data, seq)
 
             logger.info(
                 "run_completed",
                 run_id=run_id,
                 provider=provider_name,
+                model=model_name,
                 content_length=len(assistant_content),
+                duration_ms=duration_ms,
             )
 
             # Release the run lock
@@ -305,9 +359,10 @@ async def run_generation(
 
         try:
             async with get_db_context() as db:
+                partial_message_id: str | None = None
+
                 # Save partial message if there's any content
                 if assistant_content:
-                    # Get run's started_at for proper message ordering
                     run_result = await db.execute(select(Run.started_at).where(Run.id == run_id))
                     run_started_at = run_result.scalar_one_or_none()
 
@@ -318,11 +373,11 @@ async def run_generation(
                         status="partial",
                         metadata_={"run_id": run_id, "cancelled": True},
                     )
-                    # Use run's started_at for proper ordering (before the override message)
                     if run_started_at:
                         partial_message.created_at = run_started_at
                     db.add(partial_message)
                     await db.flush()
+                    partial_message_id = partial_message.id
 
                     logger.info(
                         "partial_message_saved",
@@ -331,7 +386,6 @@ async def run_generation(
                         content_length=len(assistant_content),
                     )
 
-                    # Store message_id in run metadata so we can link to it
                     await _update_run_status(
                         db,
                         run_id,
@@ -341,25 +395,25 @@ async def run_generation(
                         metadata={"message_id": partial_message.id},
                     )
                 else:
-                    # No partial message to save
                     await _update_run_status(
                         db, run_id, "cancelled", error="Cancelled by user", finished=True
                     )
-                # Persist run.cancelled event
-                await _stage_event_to_db(
-                    db,
-                    run_id,
-                    seq + 1,
-                    "run.cancelled",
-                    {"partial_content_length": len(assistant_content)},
-                )
+
+                # Consistent cancelled data for both Redis and DB
+                cancelled_data = {
+                    "run_id": run_id,
+                    "reason": "cancelled_by_user",
+                    "partial_message_id": partial_message_id,
+                    "partial_content_length": len(assistant_content),
+                }
+                await _stage_event_to_db(db, run_id, seq + 1, "run.cancelled", cancelled_data)
                 await db.commit()
         except Exception as db_error:
             logger.error("run_status_update_failed", run_id=run_id, error=str(db_error))
 
-        # Emit cancellation event
+        # Emit cancellation event (same data as DB)
         seq += 1
-        await emit_event(run_id, "run.cancelled", {"run_id": run_id}, seq)
+        await emit_event(run_id, "run.cancelled", cancelled_data, seq)
 
         # Clean up
         await release_run_lock(thread_id, run_id)
@@ -368,27 +422,31 @@ async def run_generation(
     except Exception as e:
         logger.error("run_failed", run_id=run_id, error=str(e))
 
+        error_type = type(e).__name__
+
         # Update run to failed
         try:
             async with get_db_context() as db:
                 await _update_run_status(db, run_id, "failed", error=str(e), finished=True)
-                # Persist run.failed event
-                await _stage_event_to_db(
-                    db,
-                    run_id,
-                    seq + 1,
-                    "run.failed",
-                    {"error": str(e)},
-                )
+
+                failed_data = {
+                    "run_id": run_id,
+                    "error": str(e),
+                    "error_type": error_type,
+                }
+                await _stage_event_to_db(db, run_id, seq + 1, "run.failed", failed_data)
                 await db.commit()
         except Exception as db_error:
             logger.error("run_status_update_failed", run_id=run_id, error=str(db_error))
 
-        # Emit error event
+        # Single run.failed event (removed redundant "error" event)
         seq += 1
-        await emit_event(run_id, "error", {"error": str(e)}, seq)
-        seq += 1
-        await emit_event(run_id, "run.failed", {"run_id": run_id, "error": str(e)}, seq)
+        await emit_event(
+            run_id,
+            "run.failed",
+            {"run_id": run_id, "error": str(e), "error_type": error_type},
+            seq,
+        )
 
         # Release the run lock
         await release_run_lock(thread_id, run_id)

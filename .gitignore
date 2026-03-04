@@ -91,6 +91,11 @@ docker-compose.override.yml
 # Letta
 .letta/
 
+# Celery Beat schedule files
+celerybeat-schedule
+celerybeat-schedule-shm
+celerybeat-schedule-wal
+
 # Web dashboard
 web/node_modules/
 web/dist/
