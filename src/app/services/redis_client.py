@@ -13,18 +13,18 @@ _redis: Redis | None = None
 
 async def get_redis() -> Redis:
     """
-    Get the Redis client instance.
+    Get the Redis client instance, initializing lazily if needed.
+
+    Lazy initialization lets Celery workers use Redis without needing an
+    explicit init_redis() call in their startup path.
 
     Returns:
         The Redis async client
-
-    Raises:
-        RuntimeError: If Redis is not initialized
     """
     global _redis
     if _redis is None:
-        raise RuntimeError("Redis not initialized. Call init_redis() first.")
-    return _redis
+        await init_redis()
+    return _redis  # type: ignore[return-value]
 
 
 async def init_redis() -> Redis:
