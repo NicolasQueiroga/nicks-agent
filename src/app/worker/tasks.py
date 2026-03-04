@@ -1,6 +1,7 @@
 """Celery tasks for background processing."""
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -13,6 +14,11 @@ from app.core.logging import get_logger
 from app.db.models import Run
 from app.db.session import get_db_context
 from app.worker.celery_app import celery_app
+
+# Redis key for the dead-letter list
+DEAD_LETTER_KEY = "dead_letter:runs"
+# Maximum dead-letter entries to keep
+DEAD_LETTER_MAX = 1000
 
 logger = get_logger(__name__)
 
@@ -43,6 +49,33 @@ class GenerationTask(Task):
             error=str(exc),
             retries=self.request.retries,
         )
+
+        # Push to Redis dead-letter list so admins can inspect permanently-failed tasks
+        async def _push_dead_letter() -> None:
+            from app.services.redis_client import get_redis
+
+            redis = await get_redis()
+            entry = json.dumps(
+                {
+                    "run_id": run_id,
+                    "task_id": task_id,
+                    "error": str(exc),
+                    "retries": self.request.retries,
+                    "ts": datetime.now(UTC).isoformat(),
+                }
+            )
+            await redis.lpush(DEAD_LETTER_KEY, entry)
+            # Cap the list at DEAD_LETTER_MAX entries (newest first)
+            await redis.ltrim(DEAD_LETTER_KEY, 0, DEAD_LETTER_MAX - 1)
+
+        try:
+            _run_async(_push_dead_letter())
+        except Exception as push_err:
+            logger.error(
+                "dead_letter_push_failed",
+                run_id=run_id,
+                error=str(push_err),
+            )
 
     def on_retry(
         self,
@@ -192,33 +225,56 @@ def enqueue_generation(run_id: str, thread_id: str) -> str:
 )
 def prune_old_runs() -> dict[str, Any]:
     """
-    Soft delete runs older than retention period.
+    Prune runs in two passes:
 
-    Sets deleted_at on runs older than event_retention_days.
-    Hard deletion can be added later if needed.
+    1. Soft-delete runs older than event_retention_days (sets deleted_at).
+    2. Hard-delete runs that were soft-deleted more than run_soft_delete_grace_days
+       ago (permanent removal; cascades to run_events via FK).
     """
-    cutoff = datetime.now(UTC) - timedelta(days=settings.event_retention_days)
+    soft_cutoff = datetime.now(UTC) - timedelta(days=settings.event_retention_days)
+    hard_cutoff = datetime.now(UTC) - timedelta(days=settings.run_soft_delete_grace_days)
 
-    async def _soft_delete() -> int:
+    async def _prune() -> tuple[int, int]:
         async with get_db_context() as db:
-            result = await db.execute(
-                select(Run).where(Run.created_at < cutoff).where(Run.deleted_at.is_(None))
+            # Pass 1: soft-delete runs past the retention window
+            soft_result = await db.execute(
+                select(Run)
+                .where(Run.created_at < soft_cutoff)
+                .where(Run.deleted_at.is_(None))
             )
-            runs = result.scalars().all()
-            for run in runs:
-                run.deleted_at = datetime.now(UTC)
-            await db.commit()
-            return len(runs)
+            soft_runs = soft_result.scalars().all()
+            now = datetime.now(UTC)
+            for run in soft_runs:
+                run.deleted_at = now
 
-    deleted_count = _run_async(_soft_delete())
+            # Pass 2: hard-delete runs past the grace period
+            # Cascades to run_events automatically (FK ondelete=CASCADE)
+            hard_result = await db.execute(
+                select(Run)
+                .where(Run.deleted_at.is_not(None))
+                .where(Run.deleted_at < hard_cutoff)
+            )
+            hard_runs = hard_result.scalars().all()
+            for run in hard_runs:
+                await db.delete(run)
+
+            await db.commit()
+            return len(soft_runs), len(hard_runs)
+
+    soft_count, hard_count = _run_async(_prune())
 
     logger.info(
         "prune_old_runs_completed",
-        deleted_count=deleted_count,
-        cutoff=cutoff.isoformat(),
+        soft_deleted=soft_count,
+        hard_deleted=hard_count,
+        soft_cutoff=soft_cutoff.isoformat(),
+        hard_cutoff=hard_cutoff.isoformat(),
     )
 
     return {
-        "deleted": deleted_count,
-        "cutoff": cutoff.isoformat(),
+        "soft_deleted": soft_count,
+        "hard_deleted": hard_count,
+        "soft_cutoff": soft_cutoff.isoformat(),
+        "hard_cutoff": hard_cutoff.isoformat(),
     }
+
