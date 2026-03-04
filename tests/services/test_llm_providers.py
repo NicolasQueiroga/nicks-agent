@@ -60,20 +60,17 @@ def test_provider_initialization_with_local_llm(monkeypatch):
     monkeypatch.setenv("LOCAL_LLM_BASE_URL", "http://localhost:11434/v1")
     monkeypatch.setenv("LOCAL_LLM_MODEL", "llama3")
 
-    # Clear cached settings
-    from app.core import config
+    from app.core.config import get_settings
 
-    config.get_settings.cache_clear()
-    config.settings = config.get_settings()
+    get_settings.cache_clear()
 
     import app.services.llm.selector as selector
     from app.services.llm.providers import LocalOpenAICompatibleProvider
-    from app.services.llm.selector import initialize_provider
 
     selector._primary_provider = None
     selector._fallback_provider = None
 
-    provider = initialize_provider()
+    provider = selector.initialize_provider()
 
     assert isinstance(provider, LocalOpenAICompatibleProvider)
     assert provider.name == "local"
@@ -81,16 +78,13 @@ def test_provider_initialization_with_local_llm(monkeypatch):
 
 def test_provider_initialization_with_openai_only(monkeypatch):
     """Test provider selection when only OpenAI is configured."""
-    # Force no local LLM, only OpenAI
     monkeypatch.setenv("LOCAL_LLM_BASE_URL", "")
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("OPENAI_MODEL", "gpt-4o-mini")
 
-    # Clear cached settings and rebuild
-    from app.core import config
+    from app.core.config import get_settings
 
-    config.get_settings.cache_clear()
-    config.settings = config.get_settings()
+    get_settings.cache_clear()
 
     import app.services.llm.selector as selector
     from app.services.llm.providers import OpenAIProvider
@@ -106,15 +100,12 @@ def test_provider_initialization_with_openai_only(monkeypatch):
 
 def test_provider_initialization_fallback_to_stub(monkeypatch):
     """Test provider falls back to stub when nothing is configured."""
-    # Force no providers
     monkeypatch.setenv("LOCAL_LLM_BASE_URL", "")
     monkeypatch.setenv("OPENAI_API_KEY", "")
 
-    # Clear cached settings and rebuild
-    from app.core import config
+    from app.core.config import get_settings
 
-    config.get_settings.cache_clear()
-    config.settings = config.get_settings()
+    get_settings.cache_clear()
 
     import app.services.llm.selector as selector
     from app.services.llm.providers import StubProvider
