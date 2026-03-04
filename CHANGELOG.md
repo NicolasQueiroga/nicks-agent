@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.6.0...v0.6.1) (2026-03-04)
+
+
+### Bug Fixes
+
+* acknowledge production hardening improvements from [#35](https://github.com/NicolasQueiroga/nicks-agent/issues/35) ([#36](https://github.com/NicolasQueiroga/nicks-agent/issues/36)) ([9c84e19](https://github.com/NicolasQueiroga/nicks-agent/commit/9c84e1974beb56a5741d9e6e9cbc2362cbc327bb))
+
 ## [0.6.0](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.5.0...v0.6.0) (2026-03-04)
 
 
