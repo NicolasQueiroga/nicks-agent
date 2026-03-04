@@ -116,7 +116,7 @@ async def get_user_by_phone(
         The User if found, None otherwise
     """
     result = await db.execute(
-        select(User).where(User.phone_number == phone_number, User.is_active == True)  # noqa: E712
+        select(User).where(User.phone_number == phone_number, User.is_active.is_(True))
     )
     return result.scalar_one_or_none()
 
@@ -136,7 +136,7 @@ async def get_user_by_email(
         The User if found, None otherwise
     """
     result = await db.execute(
-        select(User).where(User.email == email.lower(), User.is_active == True)  # noqa: E712
+        select(User).where(User.email == email.lower(), User.is_active.is_(True))
     )
     return result.scalar_one_or_none()
 
@@ -339,7 +339,7 @@ async def get_admin_count(db: AsyncSession) -> int:
     from sqlalchemy import func
 
     result = await db.execute(
-        select(func.count(User.id)).where(User.is_admin == True, User.is_active == True)  # noqa: E712
+        select(func.count(User.id)).where(User.is_admin.is_(True), User.is_active.is_(True))
     )
     return result.scalar() or 0
 

@@ -1,7 +1,6 @@
 """Celery tasks for background processing."""
 
 import asyncio
-import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -55,7 +54,9 @@ class GenerationTask(Task):
             from app.services.redis_client import get_redis
 
             redis = await get_redis()
-            entry = json.dumps(
+            from app.core.json import json_dumps
+
+            entry = json_dumps(
                 {
                     "run_id": run_id,
                     "task_id": task_id,
