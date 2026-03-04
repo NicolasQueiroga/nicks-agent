@@ -101,7 +101,7 @@ class Settings(BaseSettings):
     @property
     def has_local_llm(self) -> bool:
         """Check if local LLM is configured."""
-        return self.local_llm_base_url is not None
+        return self.local_llm_base_url is not None and len(self.local_llm_base_url) > 0
 
     @computed_field  # type: ignore[prop-decorator]
     @property

@@ -32,7 +32,8 @@ async def test_rate_limit_allows_under_limit(mock_redis_for_ratelimit, monkeypat
     pipe.execute = AsyncMock(return_value=[5, True])  # 5 requests made
 
     # Patch the redis client
-    from app.services import redis_client, redis_ratelimit
+    from app.services.redis import client as redis_client
+    from app.services.redis import ratelimit as redis_ratelimit
 
     monkeypatch.setattr(redis_client, "_redis", redis)
 
@@ -42,7 +43,7 @@ async def test_rate_limit_allows_under_limit(mock_redis_for_ratelimit, monkeypat
     monkeypatch.setattr(redis_client, "get_redis", mock_get_redis)
     monkeypatch.setattr(redis_ratelimit, "get_redis", mock_get_redis)
 
-    from app.services.redis_ratelimit import check_rate_limit
+    from app.services.redis.ratelimit import check_rate_limit
 
     allowed, remaining, retry_after = await check_rate_limit("test-client", limit=60)
 
@@ -59,7 +60,8 @@ async def test_rate_limit_blocks_over_limit(mock_redis_for_ratelimit, monkeypatc
     redis.ttl = AsyncMock(return_value=30)  # 30 seconds until reset
 
     # Patch the redis client
-    from app.services import redis_client, redis_ratelimit
+    from app.services.redis import client as redis_client
+    from app.services.redis import ratelimit as redis_ratelimit
 
     monkeypatch.setattr(redis_client, "_redis", redis)
 
@@ -69,7 +71,7 @@ async def test_rate_limit_blocks_over_limit(mock_redis_for_ratelimit, monkeypatc
     monkeypatch.setattr(redis_client, "get_redis", mock_get_redis)
     monkeypatch.setattr(redis_ratelimit, "get_redis", mock_get_redis)
 
-    from app.services.redis_ratelimit import check_rate_limit
+    from app.services.redis.ratelimit import check_rate_limit
 
     allowed, remaining, retry_after = await check_rate_limit("test-client", limit=60)
 
@@ -84,7 +86,8 @@ async def test_rate_limit_key_format(mock_redis_for_ratelimit, monkeypatch):
     redis, pipe = mock_redis_for_ratelimit
 
     # Patch the redis client
-    from app.services import redis_client, redis_ratelimit
+    from app.services.redis import client as redis_client
+    from app.services.redis import ratelimit as redis_ratelimit
 
     monkeypatch.setattr(redis_client, "_redis", redis)
 
@@ -94,7 +97,7 @@ async def test_rate_limit_key_format(mock_redis_for_ratelimit, monkeypatch):
     monkeypatch.setattr(redis_client, "get_redis", mock_get_redis)
     monkeypatch.setattr(redis_ratelimit, "get_redis", mock_get_redis)
 
-    from app.services.redis_ratelimit import _rate_limit_key
+    from app.services.redis.ratelimit import _rate_limit_key
 
     key = _rate_limit_key("ip:192.168.1.1", 60)
 
@@ -111,7 +114,8 @@ async def test_rate_limit_info(mock_redis_for_ratelimit, monkeypatch):
     redis.ttl = AsyncMock(return_value=45)  # 45 seconds until reset
 
     # Patch the redis client
-    from app.services import redis_client, redis_ratelimit
+    from app.services.redis import client as redis_client
+    from app.services.redis import ratelimit as redis_ratelimit
 
     monkeypatch.setattr(redis_client, "_redis", redis)
 
@@ -121,7 +125,7 @@ async def test_rate_limit_info(mock_redis_for_ratelimit, monkeypatch):
     monkeypatch.setattr(redis_client, "get_redis", mock_get_redis)
     monkeypatch.setattr(redis_ratelimit, "get_redis", mock_get_redis)
 
-    from app.services.redis_ratelimit import get_rate_limit_info
+    from app.services.redis.ratelimit import get_rate_limit_info
 
     info = await get_rate_limit_info("test-client", limit=60, window_seconds=60)
 

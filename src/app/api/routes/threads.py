@@ -8,7 +8,7 @@ from app.core.logging import get_logger
 from app.core.security import is_admin_key
 from app.db.models import Thread
 from app.schemas import CreateThreadRequest, ThreadResponse
-from app.services.user_auth import get_user_main_thread
+from app.services.auth import get_user_main_thread
 
 logger = get_logger(__name__)
 

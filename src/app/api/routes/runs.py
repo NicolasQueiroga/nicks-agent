@@ -1,8 +1,9 @@
 """Run endpoints with SSE streaming."""
 
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
+from uuid import uuid7
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -21,9 +22,9 @@ from app.schemas import (
     RunResponse,
     UserResponse,
 )
-from app.services.chat_runner import start_generation_task
-from app.services.redis_events import get_events_from_db, stream_events, stream_exists
-from app.services.run_lock import request_cancellation
+from app.services.redis.events import get_events_from_db, stream_events, stream_exists
+from app.services.runs.generator import start_generation_task
+from app.services.runs.lock import request_cancellation
 
 logger = get_logger(__name__)
 
@@ -35,6 +36,7 @@ async def _verify_run_access(
     run_id: str,
     api_key: str,
     user: CurrentUser,
+    load_thread_user: bool = False,
 ) -> Run:
     """
     Verify the run exists and the user has access.
@@ -44,6 +46,7 @@ async def _verify_run_access(
         run_id: The run ID
         api_key: The API key
         user: The current user
+        load_thread_user: If True, also eager-load Thread.user (avoids N+1)
 
     Returns:
         The Run if accessible
@@ -51,11 +54,14 @@ async def _verify_run_access(
     Raises:
         HTTPException: If run not found or unauthorized
     """
+    from app.db.models import Thread
+
+    thread_load = joinedload(Run.thread)
+    if load_thread_user:
+        thread_load = thread_load.joinedload(Thread.user)
+
     result = await db.execute(
-        select(Run)
-        .options(joinedload(Run.thread))
-        .where(Run.id == run_id)
-        .where(Run.deleted_at.is_(None))
+        select(Run).options(thread_load).where(Run.id == run_id).where(Run.deleted_at.is_(None))
     )
     run = result.scalar_one_or_none()
 
@@ -93,7 +99,7 @@ def _build_run_response(run: Run, user_id: str | None = None) -> RunResponse:
     )
 
 
-@router.get("/stats")
+@router.get("/stats", response_model=dict[str, Any])
 async def get_run_stats(
     db: DbSession,
     api_key: ApiKey,
@@ -375,17 +381,10 @@ async def get_run_details(
     Raises:
         HTTPException: If run not found or unauthorized
     """
-    from app.db.models import Thread
+    # Verify access and get run with thread + user in one query
+    run = await _verify_run_access(db, run_id, api_key, user, load_thread_user=True)
 
-    # Verify access and get run with thread
-    run = await _verify_run_access(db, run_id, api_key, user)
-
-    # Get thread and user
-    thread_result = await db.execute(
-        select(Thread).options(joinedload(Thread.user)).where(Thread.id == run.thread_id)
-    )
-    thread = thread_result.scalar_one_or_none()
-    thread_user = thread.user if thread else None
+    thread_user = run.thread.user if run.thread else None
 
     # Get input message (trigger_message_id from run metadata)
     input_message = None
@@ -601,7 +600,7 @@ async def retry_run(
 
     # Create new retry run (backoff is handled by the worker, not the API handler)
     new_run = Run(
-        id=str(uuid4()),
+        id=str(uuid7()),
         thread_id=run.thread_id,
         status="queued",
         retry_count=current_retry_count + 1,
@@ -729,7 +728,7 @@ async def stream_run_events(
 
     logger.info("sse_stream_started", run_id=run_id, last_id=last_id)
 
-    async def event_generator():
+    async def event_generator() -> AsyncIterator[str]:
         """Generate SSE events from Redis stream with DB fallback."""
         try:
             # If Redis stream is missing, fall back to DB replay

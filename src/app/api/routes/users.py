@@ -13,7 +13,7 @@ from app.schemas import (
     UserResponse,
     UserWithKeyResponse,
 )
-from app.services.user_auth import (
+from app.services.auth import (
     activate_user,
     create_admin_user,
     create_user,

@@ -1,19 +1,37 @@
 """Admin-only endpoints."""
 
-import json
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
 from app.api.deps import ApiKey
+from app.core.json import json_loads
 from app.core.logging import get_logger
 from app.core.security import is_admin_key
-from app.services.redis_client import get_redis
+from app.schemas import DeadLetterAckResponse, DeadLetterClearResponse, DeadLetterListResponse
+from app.services.redis.client import get_redis
 from app.worker.tasks import DEAD_LETTER_KEY
 
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+# Lua script: atomically remove all list entries where JSON field "run_id" matches.
+# Returns the number of entries removed.
+_LUA_REMOVE_BY_RUN_ID = """
+local key = KEYS[1]
+local target_run_id = ARGV[1]
+local entries = redis.call('LRANGE', key, 0, -1)
+local removed = 0
+for _, entry in ipairs(entries) do
+    local ok, parsed = pcall(cjson.decode, entry)
+    if ok and parsed['run_id'] == target_run_id then
+        redis.call('LREM', key, 0, entry)
+        removed = removed + 1
+    end
+end
+return removed
+"""
 
 
 def _require_admin(api_key: str) -> None:
@@ -27,7 +45,7 @@ def _require_admin(api_key: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-@router.get("/dead-letters")
+@router.get("/dead-letters", response_model=DeadLetterListResponse)
 async def list_dead_letters(api_key: ApiKey) -> dict[str, Any]:
     """
     List all permanently-failed Celery tasks (dead letters).
@@ -44,7 +62,7 @@ async def list_dead_letters(api_key: ApiKey) -> dict[str, Any]:
     dead_letters = []
     for raw in raw_entries:
         try:
-            dead_letters.append(json.loads(raw))
+            dead_letters.append(json_loads(raw))
         except Exception:
             dead_letters.append({"raw": str(raw)})
 
@@ -53,27 +71,18 @@ async def list_dead_letters(api_key: ApiKey) -> dict[str, Any]:
     return {"dead_letters": dead_letters, "count": len(dead_letters)}
 
 
-@router.delete("/dead-letters/{run_id}")
+@router.delete("/dead-letters/{run_id}", response_model=DeadLetterAckResponse)
 async def acknowledge_dead_letter(run_id: str, api_key: ApiKey) -> dict[str, Any]:
     """
     Acknowledge (remove) a dead-lettered run by run_id.
 
-    Removes ALL entries for the given run_id from the dead-letter list.
+    Uses an atomic Lua script to remove all matching entries in a single
+    round-trip instead of O(n) LREM calls.
     """
     _require_admin(api_key)
 
     redis = await get_redis()
-    raw_entries = await redis.lrange(DEAD_LETTER_KEY, 0, -1)
-
-    removed = 0
-    for raw in raw_entries:
-        try:
-            parsed = json.loads(raw)
-            if parsed.get("run_id") == run_id:
-                count = await redis.lrem(DEAD_LETTER_KEY, 0, raw)
-                removed += count
-        except Exception:
-            pass
+    removed = await redis.eval(_LUA_REMOVE_BY_RUN_ID, 1, DEAD_LETTER_KEY, run_id)
 
     if removed == 0:
         raise HTTPException(
@@ -86,7 +95,7 @@ async def acknowledge_dead_letter(run_id: str, api_key: ApiKey) -> dict[str, Any
     return {"run_id": run_id, "removed": removed}
 
 
-@router.delete("/dead-letters")
+@router.delete("/dead-letters", response_model=DeadLetterClearResponse)
 async def clear_dead_letters(api_key: ApiKey) -> dict[str, Any]:
     """
     Clear ALL dead-letter entries (bulk acknowledge).

@@ -10,7 +10,8 @@ from app.db.session import get_engine
 from app.schemas import HealthResponse, LLMHealthResponse
 from app.services.llm import get_provider
 from app.services.llm.base import LocalModelUnavailable
-from app.services.redis_client import get_redis
+from app.services.llm.selector import get_fallback_provider, get_stub_provider
+from app.services.redis.client import get_redis
 
 logger = get_logger(__name__)
 
@@ -50,13 +51,13 @@ async def check_llm_health() -> LLMHealthResponse:
         logger.warning("llm_health_check_failed", provider=provider.name, error=str(e))
 
         # Check if we have a fallback
-        from app.services.llm.selector import _fallback_provider, _stub_provider
+        fallback = get_fallback_provider()
+        stub = get_stub_provider()
 
-        if _fallback_provider is not None:
-            # Try fallback
+        if fallback is not None:
             try:
                 test_messages = [{"role": "user", "content": "hi"}]
-                stream = _fallback_provider.stream_chat(test_messages)
+                stream = fallback.stream_chat(test_messages)
                 try:
                     await stream.__anext__()
                     await stream.aclose()
@@ -64,7 +65,7 @@ async def check_llm_health() -> LLMHealthResponse:
                     pass
 
                 return LLMHealthResponse(
-                    provider=f"{_fallback_provider.name}:{_fallback_provider.model}",
+                    provider=f"{fallback.name}:{fallback.model}",
                     configured=configured,
                     status="fallback",
                 )
@@ -73,7 +74,7 @@ async def check_llm_health() -> LLMHealthResponse:
 
         # Fall back to stub
         return LLMHealthResponse(
-            provider=f"{_stub_provider.name}:{_stub_provider.model}",
+            provider=f"{stub.name}:{stub.model}",
             configured=configured,
             status="fallback",
         )

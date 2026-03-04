@@ -41,15 +41,23 @@ def mock_redis():
     redis = AsyncMock()
     redis.ping = AsyncMock(return_value=True)
     redis.get = AsyncMock(return_value=None)
+    redis.set = AsyncMock(return_value=True)
     redis.setex = AsyncMock()
+    redis.delete = AsyncMock(return_value=1)
+    redis.exists = AsyncMock(return_value=0)
     redis.incr = AsyncMock(return_value=1)
     redis.expire = AsyncMock()
     redis.ttl = AsyncMock(return_value=60)
+    redis.eval = AsyncMock(return_value=0)
     redis.xadd = AsyncMock(return_value="1234567890-0")
     redis.xread = AsyncMock(return_value=[])
     redis.rpush = AsyncMock()
+    redis.lpush = AsyncMock()
+    redis.llen = AsyncMock(return_value=0)
+    redis.lrem = AsyncMock(return_value=0)
     redis.ltrim = AsyncMock()
     redis.lrange = AsyncMock(return_value=[])
+    redis.info = AsyncMock(return_value={"keyspace_hits": 0, "keyspace_misses": 0})
     redis.pipeline = MagicMock()
 
     # Pipeline mock
@@ -87,7 +95,6 @@ async def app_with_mocks(mock_redis, _mock_db, monkeypatch):
 
     Use this for unit tests that don't need real DB/Redis.
     """
-    from app import services
     from app.main import create_app
 
     # Mock Redis initialization
@@ -97,9 +104,11 @@ async def app_with_mocks(mock_redis, _mock_db, monkeypatch):
     async def mock_get_redis():
         return mock_redis
 
-    monkeypatch.setattr(services.redis_client, "init_redis", mock_init_redis)
-    monkeypatch.setattr(services.redis_client, "get_redis", mock_get_redis)
-    monkeypatch.setattr(services.redis_client, "_redis", mock_redis)
+    from app.services.redis import client as redis_client_mod
+
+    monkeypatch.setattr(redis_client_mod, "init_redis", mock_init_redis)
+    monkeypatch.setattr(redis_client_mod, "get_redis", mock_get_redis)
+    monkeypatch.setattr(redis_client_mod, "_redis", mock_redis)
 
     app = create_app()
     return app

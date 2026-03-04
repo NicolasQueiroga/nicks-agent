@@ -1,37 +1,72 @@
-"""API schemas."""
+"""API schemas — re-exported for backward-compatible imports.
 
-from app.schemas.api import (
-    CreateMessageRequest,
-    CreateMessageResponse,
-    CreateThreadRequest,
-    CreateUserRequest,
+Usage:
+    from app.schemas import UserResponse, RunResponse, MessageResponse
+"""
+
+from app.schemas.admin import (
+    DeadLetterAckResponse,
+    DeadLetterClearResponse,
+    DeadLetterListResponse,
+)
+from app.schemas.common import (
+    BaseSchema,
     ErrorResponse,
     HealthResponse,
     LLMHealthResponse,
+    SSEEvent,
+)
+from app.schemas.message import (
+    CreateMessageRequest,
+    CreateMessageResponse,
     MessageResponse,
-    RegenerateKeyResponse,
+)
+from app.schemas.run import (
+    RunCancelResponse,
     RunDetailResponse,
     RunEventResponse,
     RunResponse,
+    RunRetryResponse,
+    RunStatsResponse,
+)
+from app.schemas.thread import (
+    CreateThreadRequest,
     ThreadResponse,
+)
+from app.schemas.user import (
+    CreateUserRequest,
+    RegenerateKeyResponse,
     UserResponse,
     UserWithKeyResponse,
 )
 
+# Rebuild models with forward refs now that all types are available
+RunDetailResponse.model_rebuild()
+CreateMessageResponse.model_rebuild()
+RunRetryResponse.model_rebuild()
+
 __all__ = [
-    "CreateUserRequest",
-    "UserResponse",
-    "UserWithKeyResponse",
-    "RegenerateKeyResponse",
-    "CreateThreadRequest",
+    "BaseSchema",
     "CreateMessageRequest",
-    "ThreadResponse",
-    "MessageResponse",
-    "RunResponse",
-    "RunDetailResponse",
-    "RunEventResponse",
     "CreateMessageResponse",
+    "CreateThreadRequest",
+    "CreateUserRequest",
+    "DeadLetterAckResponse",
+    "DeadLetterClearResponse",
+    "DeadLetterListResponse",
+    "ErrorResponse",
     "HealthResponse",
     "LLMHealthResponse",
-    "ErrorResponse",
+    "MessageResponse",
+    "RegenerateKeyResponse",
+    "RunCancelResponse",
+    "RunDetailResponse",
+    "RunEventResponse",
+    "RunResponse",
+    "RunRetryResponse",
+    "RunStatsResponse",
+    "SSEEvent",
+    "ThreadResponse",
+    "UserResponse",
+    "UserWithKeyResponse",
 ]

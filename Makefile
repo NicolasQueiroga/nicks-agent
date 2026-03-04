@@ -1,9 +1,13 @@
 # Nick's API - Makefile
 # Run `make help` to see all available commands
 
-.PHONY: help install up down up-all logs logs-postgres logs-redis \
-        run dev migrate migrate-new migrate-reset db-shell redis-cli \
-        test test-v lint format check clean
+.PHONY: help dev dev-celery setup run up down ps logs wait-healthy \
+        migrate migrate-new migrate-down migrate-reset db-shell redis-cli \
+        ci fix test test-v test-cov \
+        worker worker-dev beat flower \
+        web web-build web-preview \
+        clean nuke \
+        _ensure-env _ensure-deps
 
 # Colors
 CYAN := \033[36m
@@ -20,91 +24,86 @@ help: ## Show this help
 		/^[a-zA-Z_-]+:.*?##/ { printf "  ${GREEN}%-15s${RESET} %s\n", $$1, $$2 } \
 		/^##@/ { printf "\n${CYAN}%s${RESET}\n", substr($$0, 5) }' $(MAKEFILE_LIST)
 
-##@ Setup
-install: ## Install dependencies with uv
-	uv sync
-
-init: up wait-healthy migrate ## First-time setup: start services and run migrations
+##@ Quick Start
+setup: _ensure-env _ensure-deps up wait-healthy migrate ## First-time setup (from zero to ready)
 	@echo ""
 	@echo "${GREEN}✓ Setup complete!${RESET}"
 	@echo ""
 	@echo "Next steps:"
-	@echo "  1. Copy .env.example to .env and configure"
-	@echo "  2. Run: make run"
+	@echo "  • Dev mode (asyncio):  make dev"
+	@echo "  • Dev mode (Celery):   make dev-celery"
+	@echo "  • Web dashboard:       make web"
 
-##@ Services (Docker)
-up: ## Start postgres and redis (background)
-	docker compose up -d postgres redis
-	@echo "${GREEN}✓ Services starting...${RESET}"
-	@echo "  Run 'make logs' to see logs"
-	@echo "  Run 'make wait-healthy' to wait for services"
+dev: _ensure-env _ensure-deps up wait-healthy migrate ## Start dev server (asyncio mode, from zero)
+	@echo "${GREEN}Starting API server (asyncio mode)...${RESET}"
+	USE_CELERY=false uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
-down: ## Stop all services
-	docker compose down
+dev-celery: _ensure-env _ensure-deps up wait-healthy migrate ## Start dev server + worker + beat (all in one terminal)
+	@echo "${GREEN}Starting API + Celery worker + beat...${RESET}"
+	@echo "${YELLOW}Press Ctrl+C to stop all processes${RESET}"
+	@trap 'kill 0' EXIT; \
+	uv run celery -A app.worker.celery_app worker --loglevel=info -Q default,generation & \
+	uv run celery -A app.worker.celery_app beat --loglevel=info & \
+	USE_CELERY=true uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
-up-all: ## Start all services including API in docker
-	docker compose --profile api up -d
-
-logs: ## Show logs from all services
-	docker compose logs -f
-
-logs-postgres: ## Show postgres logs
-	docker compose logs -f postgres
-
-logs-redis: ## Show redis logs
-	docker compose logs -f redis
-
-ps: ## Show running services
-	docker compose ps
-
-wait-healthy: ## Wait for postgres and redis to be healthy
-	@echo "Waiting for postgres..."
-	@until docker compose exec -T postgres pg_isready -U postgres > /dev/null 2>&1; do \
-		sleep 1; \
-	done
-	@echo "${GREEN}✓ Postgres ready${RESET}"
-	@echo "Waiting for redis..."
-	@until docker compose exec -T redis redis-cli ping > /dev/null 2>&1; do \
-		sleep 1; \
-	done
-	@echo "${GREEN}✓ Redis ready${RESET}"
-
-##@ Development
-run: ## Run FastAPI server (reload mode)
+run: ## Just run the API server (assumes services already running)
 	uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
-dev: up wait-healthy migrate run ## Start services, run migrations, and start server
+##@ Code Quality
+ci: ## Fix lint/format, then verify + test (the only command you need before pushing)
+	@echo "${CYAN}[1/4] Auto-fixing lint + format...${RESET}"
+	@uv run ruff check src/ tests/ --fix
+	@uv run ruff format src/ tests/
+	@echo "${CYAN}[2/4] Verifying no changes needed...${RESET}"
+	@uv run ruff format --check src/ tests/
+	@uv run ruff check src/ tests/
+	@echo "${CYAN}[3/4] Type checking...${RESET}"
+	@uv run mypy src/ --ignore-missing-imports || true
+	@echo "${YELLOW}⚠ Type check complete (warnings only)${RESET}"
+	@echo "${CYAN}[4/4] Running tests...${RESET}"
+	@uv run pytest tests/ -v --tb=short
+	@echo ""
+	@echo "${GREEN}══════════════════════════════════════${RESET}"
+	@echo "${GREEN}  All CI checks passed! Safe to push.${RESET}"
+	@echo "${GREEN}══════════════════════════════════════${RESET}"
 
-##@ Celery
-worker: ## Run Celery worker
-	uv run celery -A app.worker.celery_app worker --loglevel=info -Q default,generation
+fix: ## Auto-fix all lint and format issues
+	uv run ruff check src/ tests/ --fix
+	uv run ruff format src/ tests/
+	@echo "${GREEN}✓ All files fixed${RESET}"
 
-worker-dev: ## Run Celery worker with auto-reload (dev mode)
-	uv run watchmedo auto-restart --directory=./src --pattern='*.py' --recursive -- \
-		celery -A app.worker.celery_app worker --loglevel=info -Q default,generation
+test: ## Run tests
+	uv run pytest tests/
 
-beat: ## Run Celery beat scheduler (for periodic tasks)
-	uv run celery -A app.worker.celery_app beat --loglevel=info
+test-v: ## Run tests with verbose output
+	uv run pytest tests/ -v
 
-flower: ## Run Flower monitoring UI (port 5555)
-	uv run celery -A app.worker.celery_app flower --port=5555
+test-cov: ## Run tests with coverage
+	uv run pytest tests/ --cov=src/app --cov-report=term-missing
 
-##@ Web Dashboard
-web-install: ## Install web dashboard dependencies
-	cd web && npm install
+##@ Services
+up: ## Start postgres and redis (idempotent)
+	@docker compose up -d postgres redis
+	@echo "${GREEN}✓ Services started${RESET}"
 
-web: ## Run web dashboard dev server (port 3000)
-	cd web && npm run dev
+down: ## Stop all services
+	@docker compose down
 
-web-build: ## Build web dashboard for production
-	cd web && npm run build
+ps: ## Show running services
+	@docker compose ps
 
-web-preview: ## Preview production build
-	cd web && npm run preview
+logs: ## Tail logs from all services
+	@docker compose logs -f
+
+wait-healthy: ## Wait for postgres and redis to be healthy
+	@echo "Waiting for services to be healthy..."
+	@until docker compose exec -T postgres pg_isready -U postgres > /dev/null 2>&1; do sleep 1; done
+	@until docker compose exec -T redis redis-cli ping > /dev/null 2>&1; do sleep 1; done
+	@echo "${GREEN}✓ All services healthy${RESET}"
 
 ##@ Database
 migrate: ## Run database migrations
-	uv run alembic upgrade head
+	@uv run alembic upgrade head
 	@echo "${GREEN}✓ Migrations complete${RESET}"
 
 migrate-new: ## Create new migration (usage: make migrate-new msg="add users table")
@@ -112,100 +111,83 @@ migrate-new: ## Create new migration (usage: make migrate-new msg="add users tab
 		echo "${YELLOW}Usage: make migrate-new msg=\"your migration message\"${RESET}"; \
 		exit 1; \
 	fi
-	uv run alembic revision --autogenerate -m "$(msg)"
+	@uv run alembic revision --autogenerate -m "$(msg)"
 
 migrate-down: ## Rollback last migration
-	uv run alembic downgrade -1
+	@uv run alembic downgrade -1
 
-migrate-reset: ## Reset database (drop all, recreate)
+migrate-reset: ## Reset database (⚠️ deletes all data)
 	@echo "${YELLOW}⚠ This will delete all data!${RESET}"
 	@read -p "Are you sure? [y/N] " confirm && [ "$$confirm" = "y" ] || exit 1
-	docker compose exec -T postgres psql -U postgres -c "DROP DATABASE IF EXISTS nicks_api;"
-	docker compose exec -T postgres psql -U postgres -c "CREATE DATABASE nicks_api;"
-	docker compose exec -T postgres psql -U postgres -d nicks_api -c "CREATE EXTENSION IF NOT EXISTS vector;"
-	uv run alembic upgrade head
+	@docker compose exec -T postgres psql -U postgres -c "DROP DATABASE IF EXISTS nicks_api;"
+	@docker compose exec -T postgres psql -U postgres -c "CREATE DATABASE nicks_api;"
+	@docker compose exec -T postgres psql -U postgres -d nicks_api -c "CREATE EXTENSION IF NOT EXISTS vector;"
+	@uv run alembic upgrade head
 	@echo "${GREEN}✓ Database reset complete${RESET}"
 
 db-shell: ## Open postgres shell
-	docker compose exec postgres psql -U postgres -d nicks_api
+	@docker compose exec postgres psql -U postgres -d nicks_api
 
 redis-cli: ## Open redis CLI
-	docker compose exec redis redis-cli
+	@docker compose exec redis redis-cli
 
-##@ Testing
-test: ## Run tests
-	uv run pytest tests/ --ignore=tests/test_llm_providers.py
+##@ Celery (individual processes)
+worker: ## Run Celery worker
+	uv run celery -A app.worker.celery_app worker --loglevel=info -Q default,generation
 
-test-v: ## Run tests with verbose output
-	uv run pytest tests/ -v --ignore=tests/test_llm_providers.py
+worker-dev: ## Run Celery worker with auto-reload
+	uv run watchmedo auto-restart --directory=./src --pattern='*.py' --recursive -- \
+		celery -A app.worker.celery_app worker --loglevel=info -Q default,generation
 
-test-cov: ## Run tests with coverage
-	uv run pytest tests/ --cov=src/app --cov-report=term-missing --ignore=tests/test_llm_providers.py
+beat: ## Run Celery beat scheduler
+	uv run celery -A app.worker.celery_app beat --loglevel=info
 
-##@ Code Quality
-lint: ## Run linter (ruff check)
-	uv run ruff check src/ tests/
+flower: ## Run Flower monitoring UI (port 5555)
+	uv run celery -A app.worker.celery_app flower --port=5555
 
-format: ## Format code (ruff format + fix)
-	uv run ruff check src/ tests/ --fix
-	uv run ruff format src/ tests/
+##@ Web Dashboard
+web: _ensure-web-deps ## Install deps + run web dashboard
+	@cd web && npm run dev
 
-format-check: ## Check formatting without changes
-	uv run ruff format --check src/ tests/
+web-build: ## Build web dashboard for production
+	@cd web && npm run build
 
-typecheck: ## Run type checker (mypy) - warnings only for now
-	uv run mypy src/ --ignore-missing-imports || true
-
-security: ## Run security checks (bandit)
-	uv run bandit -r src/ -c pyproject.toml
-
-deadcode: ## Find dead code (vulture)
-	uv run vulture src/ --min-confidence 80
-
-quality: lint format-check typecheck ## Run all quality checks (no tests)
-
-check: quality test ## Run all checks including tests
-
-ci: ## Run all CI checks locally before pushing
-	@echo "${CYAN}Running CI checks locally...${RESET}"
-	@echo ""
-	@echo "${YELLOW}[1/5] Checking lock file...${RESET}"
-	uv lock --dry-run
-	@echo "${GREEN}✓ Lock file OK${RESET}"
-	@echo ""
-	@echo "${YELLOW}[2/5] Checking formatting...${RESET}"
-	uv run ruff format --check src/ tests/
-	@echo "${GREEN}✓ Formatting OK${RESET}"
-	@echo ""
-	@echo "${YELLOW}[3/5] Linting...${RESET}"
-	uv run ruff check src/ tests/
-	@echo "${GREEN}✓ Lint OK${RESET}"
-	@echo ""
-	@echo "${YELLOW}[4/5] Type checking...${RESET}"
-	uv run mypy src/ --ignore-missing-imports || true
-	@echo "${YELLOW}⚠ Type check complete (warnings only)${RESET}"
-	@echo ""
-	@echo "${YELLOW}[5/5] Running tests...${RESET}"
-	uv run pytest tests/ --ignore=tests/test_llm_providers.py -v --tb=short
-	@echo "${GREEN}✓ Tests OK${RESET}"
-	@echo ""
-	@echo "${GREEN}══════════════════════════════════════${RESET}"
-	@echo "${GREEN}  All CI checks passed! Safe to push.${RESET}"
-	@echo "${GREEN}══════════════════════════════════════${RESET}"
+web-preview: ## Preview production build
+	@cd web && npm run preview
 
 ##@ Cleanup
 clean: ## Remove python cache files
-	find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
-	find . -type f -name "*.pyc" -delete 2>/dev/null || true
-	find . -type d -name ".pytest_cache" -exec rm -rf {} + 2>/dev/null || true
-	find . -type d -name ".ruff_cache" -exec rm -rf {} + 2>/dev/null || true
+	@find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+	@find . -type f -name "*.pyc" -delete 2>/dev/null || true
+	@find . -type d -name ".pytest_cache" -exec rm -rf {} + 2>/dev/null || true
+	@find . -type d -name ".ruff_cache" -exec rm -rf {} + 2>/dev/null || true
+	@find . -type d -name ".mypy_cache" -exec rm -rf {} + 2>/dev/null || true
 	@echo "${GREEN}✓ Cache cleaned${RESET}"
 
-clean-all: clean down ## Clean cache and stop services
-	@echo "${GREEN}✓ All cleaned${RESET}"
-
-nuke: ## ⚠️  Remove all docker volumes (DELETES ALL DATA)
+nuke: ## ⚠️ Remove all docker volumes (DELETES ALL DATA)
 	@echo "${YELLOW}⚠ This will delete ALL docker volumes including database!${RESET}"
 	@read -p "Are you sure? [y/N] " confirm && [ "$$confirm" = "y" ] || exit 1
-	docker compose down -v
+	@docker compose down -v
 	@echo "${GREEN}✓ All volumes removed${RESET}"
+
+##@ Internal (dependencies)
+_ensure-env:
+	@if [ ! -f .env ]; then \
+		echo "${YELLOW}Creating .env from .env.example...${RESET}"; \
+		cp .env.example .env; \
+		echo "${GREEN}✓ .env created${RESET}"; \
+	fi
+
+_ensure-deps:
+	@if [ ! -d .venv ] || [ pyproject.toml -nt uv.lock ]; then \
+		echo "${YELLOW}Installing dependencies...${RESET}"; \
+		uv sync --extra dev; \
+		echo "${GREEN}✓ Dependencies installed${RESET}"; \
+	fi
+
+_ensure-web-deps:
+	@if [ ! -d web/node_modules ]; then \
+		echo "${YELLOW}Installing web dependencies...${RESET}"; \
+		cd web && npm install; \
+		echo "${GREEN}✓ Web dependencies installed${RESET}"; \
+	fi

@@ -40,7 +40,7 @@ async def test_create_thread_success(mock_db, mock_redis, monkeypatch):
 
     # Mock dependencies
     from app.db import session as db_session
-    from app.services import redis_client
+    from app.services.redis import client as redis_client
 
     async def mock_get_db():
         yield mock_db
@@ -82,7 +82,7 @@ async def test_create_thread_without_title(mock_db, mock_redis, monkeypatch):
     mock_db.flush = mock_flush
     mock_db.refresh = mock_refresh
 
-    from app.services import redis_client
+    from app.services.redis import client as redis_client
 
     async def mock_get_redis():
         return mock_redis

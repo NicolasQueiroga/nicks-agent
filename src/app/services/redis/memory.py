@@ -10,7 +10,7 @@ from app.core.config import settings
 from app.core.json import json_dumps, json_loads
 from app.core.logging import get_logger
 from app.db.models import Message
-from app.services.redis_client import get_redis
+from app.services.redis.client import get_redis
 
 logger = get_logger(__name__)
 

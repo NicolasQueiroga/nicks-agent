@@ -9,9 +9,10 @@ from app.core.logging import get_logger
 from app.core.security import is_admin_key
 from app.db.models import Message, Run, Thread
 from app.schemas import CreateMessageRequest, CreateMessageResponse, MessageResponse, RunResponse
-from app.services.chat_runner import start_generation_task
-from app.services.redis_memory import sync_message_to_memory
-from app.services.run_lock import (
+from app.services.auth import get_user_main_thread
+from app.services.redis.memory import sync_message_to_memory
+from app.services.runs.generator import start_generation_task
+from app.services.runs.lock import (
     acquire_run_lock,
     check_idempotency,
     force_release_lock,
@@ -19,7 +20,6 @@ from app.services.run_lock import (
     request_cancellation,
     store_idempotency,
 )
-from app.services.user_auth import get_user_main_thread
 
 logger = get_logger(__name__)
 

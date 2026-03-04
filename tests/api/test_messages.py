@@ -205,7 +205,9 @@ async def test_create_message_success(mock_db, mock_redis, monkeypatch):
     mock_db.commit = mock_commit
 
     # Mock Redis
-    from app.services import redis_client, redis_memory, run_lock
+    from app.services.redis import client as redis_client
+    from app.services.redis import memory as redis_memory
+    from app.services.runs import lock as run_lock
 
     async def mock_get_redis():
         return mock_redis

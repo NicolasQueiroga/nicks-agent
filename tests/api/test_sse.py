@@ -9,7 +9,8 @@ import pytest
 @pytest.mark.asyncio
 async def test_emit_event(mock_redis, monkeypatch):
     """Test emitting an event to Redis stream."""
-    from app.services import redis_client, redis_events
+    from app.services.redis import client as redis_client
+    from app.services.redis import events as redis_events
 
     async def mock_get_redis():
         return mock_redis
@@ -18,7 +19,7 @@ async def test_emit_event(mock_redis, monkeypatch):
     monkeypatch.setattr(redis_client, "get_redis", mock_get_redis)
     monkeypatch.setattr(redis_events, "get_redis", mock_get_redis)
 
-    from app.services.redis_events import emit_event
+    from app.services.redis.events import emit_event
 
     entry_id = await emit_event(
         run_id="test-run-id",
@@ -38,7 +39,8 @@ async def test_emit_event(mock_redis, monkeypatch):
 @pytest.mark.asyncio
 async def test_read_events_empty(mock_redis, monkeypatch):
     """Test reading events when stream is empty."""
-    from app.services import redis_client, redis_events
+    from app.services.redis import client as redis_client
+    from app.services.redis import events as redis_events
 
     mock_redis.xread = AsyncMock(return_value=[])
 
@@ -49,7 +51,7 @@ async def test_read_events_empty(mock_redis, monkeypatch):
     monkeypatch.setattr(redis_client, "get_redis", mock_get_redis)
     monkeypatch.setattr(redis_events, "get_redis", mock_get_redis)
 
-    from app.services.redis_events import read_events
+    from app.services.redis.events import read_events
 
     events = await read_events("test-run-id")
 
@@ -59,7 +61,8 @@ async def test_read_events_empty(mock_redis, monkeypatch):
 @pytest.mark.asyncio
 async def test_read_events_with_data(mock_redis, monkeypatch):
     """Test reading events with data from stream."""
-    from app.services import redis_client, redis_events
+    from app.services.redis import client as redis_client
+    from app.services.redis import events as redis_events
 
     # Mock stream response
     mock_redis.xread = AsyncMock(
@@ -81,7 +84,7 @@ async def test_read_events_with_data(mock_redis, monkeypatch):
     monkeypatch.setattr(redis_client, "get_redis", mock_get_redis)
     monkeypatch.setattr(redis_events, "get_redis", mock_get_redis)
 
-    from app.services.redis_events import read_events
+    from app.services.redis.events import read_events
 
     events = await read_events("test-run-id")
 
@@ -93,7 +96,7 @@ async def test_read_events_with_data(mock_redis, monkeypatch):
 @pytest.mark.asyncio
 async def test_stream_key_format():
     """Test the stream key formatting."""
-    from app.services.redis_events import _run_stream_key
+    from app.services.redis.events import _run_stream_key
 
     key = _run_stream_key("my-run-123")
     assert key == "run:my-run-123:events"
@@ -102,7 +105,8 @@ async def test_stream_key_format():
 @pytest.mark.asyncio
 async def test_delete_stream(mock_redis, monkeypatch):
     """Test deleting a stream."""
-    from app.services import redis_client, redis_events
+    from app.services.redis import client as redis_client
+    from app.services.redis import events as redis_events
 
     async def mock_get_redis():
         return mock_redis
@@ -113,7 +117,7 @@ async def test_delete_stream(mock_redis, monkeypatch):
 
     mock_redis.delete = AsyncMock()
 
-    from app.services.redis_events import delete_stream
+    from app.services.redis.events import delete_stream
 
     await delete_stream("test-run-id")
 

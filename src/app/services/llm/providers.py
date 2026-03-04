@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 
-from app.core.config import settings
+from app.core.config import get_settings
 from app.core.json import json_loads
 from app.core.logging import get_logger
 from app.services.llm.base import LLMProvider, LocalModelUnavailable
@@ -31,9 +31,10 @@ class LocalOpenAICompatibleProvider(LLMProvider):
         model: str | None = None,
         timeout: int | None = None,
     ):
-        self._base_url = (base_url or settings.local_llm_base_url or "").rstrip("/")
-        self._model = model or settings.local_llm_model
-        self._timeout = timeout or settings.local_llm_timeout
+        _settings = get_settings()
+        self._base_url = (base_url or _settings.local_llm_base_url or "").rstrip("/")
+        self._model = model or _settings.local_llm_model
+        self._timeout = timeout or _settings.local_llm_timeout
         self._client: httpx.AsyncClient | None = None
 
     @property
@@ -133,8 +134,9 @@ class OpenAIProvider(LLMProvider):
         api_key: str | None = None,
         model: str | None = None,
     ):
-        self._api_key = api_key or settings.openai_api_key
-        self._model = model or settings.openai_model
+        _settings = get_settings()
+        self._api_key = api_key or _settings.openai_api_key
+        self._model = model or _settings.openai_model
         self._client: httpx.AsyncClient | None = None
 
         if not self._api_key:

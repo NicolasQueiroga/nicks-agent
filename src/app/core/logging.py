@@ -4,7 +4,7 @@ import logging
 import sys
 from contextvars import ContextVar
 from typing import Any
-from uuid import uuid4
+from uuid import uuid7
 
 import structlog
 from structlog.types import Processor
@@ -22,7 +22,7 @@ def get_request_id() -> str | None:
 
 def set_request_id(request_id: str | None = None) -> str:
     """Set request ID in context, generating one if not provided."""
-    rid = request_id or str(uuid4())
+    rid = request_id or str(uuid7())
     request_id_ctx.set(rid)
     return rid
 

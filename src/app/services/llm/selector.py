@@ -156,6 +156,16 @@ async def stream_with_fallback(
         return _stub_provider.stream_chat(messages), _stub_provider.name, _stub_provider.model
 
 
+def get_fallback_provider() -> LLMProvider | None:
+    """Get the fallback provider (if configured)."""
+    return _fallback_provider
+
+
+def get_stub_provider() -> LLMProvider:
+    """Get the stub provider (always available)."""
+    return _stub_provider
+
+
 async def close_providers() -> None:
     """Close all provider connections."""
     global _primary_provider, _fallback_provider

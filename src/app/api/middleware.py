@@ -6,7 +6,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.core.json import json_dumps
 from app.core.logging import get_logger, set_request_id
 from app.core.security import get_client_identifier, is_admin_key
-from app.services.redis_ratelimit import check_rate_limit
+from app.services.redis.ratelimit import check_rate_limit
 
 logger = get_logger(__name__)
 
@@ -87,8 +87,12 @@ class RateLimitMiddleware:
         request = Request(scope)
         identifier = get_client_identifier(request, api_key)
 
-        # Check rate limit
-        allowed, remaining, retry_after = await check_rate_limit(identifier)
+        # Check rate limit (fail open if Redis is unavailable)
+        try:
+            allowed, remaining, retry_after = await check_rate_limit(identifier)
+        except Exception:
+            logger.warning("rate_limit_redis_unavailable", identifier=identifier, path=path)
+            allowed, remaining, retry_after = True, -1, 0
 
         if not allowed:
             logger.warning(
