@@ -95,7 +95,6 @@ async def app_with_mocks(mock_redis, _mock_db, monkeypatch):
 
     Use this for unit tests that don't need real DB/Redis.
     """
-    from app import services
     from app.main import create_app
 
     # Mock Redis initialization
@@ -105,9 +104,11 @@ async def app_with_mocks(mock_redis, _mock_db, monkeypatch):
     async def mock_get_redis():
         return mock_redis
 
-    monkeypatch.setattr(services.redis_client, "init_redis", mock_init_redis)
-    monkeypatch.setattr(services.redis_client, "get_redis", mock_get_redis)
-    monkeypatch.setattr(services.redis_client, "_redis", mock_redis)
+    from app.services.redis import client as redis_client_mod
+
+    monkeypatch.setattr(redis_client_mod, "init_redis", mock_init_redis)
+    monkeypatch.setattr(redis_client_mod, "get_redis", mock_get_redis)
+    monkeypatch.setattr(redis_client_mod, "_redis", mock_redis)
 
     app = create_app()
     return app

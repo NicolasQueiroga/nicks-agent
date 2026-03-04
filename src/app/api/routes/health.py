@@ -11,7 +11,7 @@ from app.schemas import HealthResponse, LLMHealthResponse
 from app.services.llm import get_provider
 from app.services.llm.base import LocalModelUnavailable
 from app.services.llm.selector import get_fallback_provider, get_stub_provider
-from app.services.redis_client import get_redis
+from app.services.redis.client import get_redis
 
 logger = get_logger(__name__)
 

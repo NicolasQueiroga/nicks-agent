@@ -51,7 +51,7 @@ class GenerationTask(Task):
 
         # Push to Redis dead-letter list so admins can inspect permanently-failed tasks
         async def _push_dead_letter() -> None:
-            from app.services.redis_client import get_redis
+            from app.services.redis.client import get_redis
 
             redis = await get_redis()
             from app.core.json import json_dumps
@@ -145,7 +145,7 @@ def generate_run(self: Task, run_id: str, thread_id: str) -> dict[str, Any]:
 
     try:
         # Import here to avoid circular imports
-        from app.services.chat_runner import run_generation as async_run_generation
+        from app.services.runs.generator import run_generation as async_run_generation
 
         # Run the async generation function
         _run_async(async_run_generation(run_id, thread_id))
@@ -170,7 +170,7 @@ def generate_run(self: Task, run_id: str, thread_id: str) -> dict[str, Any]:
         )
         # Mark run as failed due to timeout
         from app.db.session import get_db_context
-        from app.services.chat_runner import _update_run_status
+        from app.services.runs.generator import _update_run_status
 
         async def mark_timeout():
             async with get_db_context() as db:

@@ -6,7 +6,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.core.json import json_dumps
 from app.core.logging import get_logger, set_request_id
 from app.core.security import get_client_identifier, is_admin_key
-from app.services.redis_ratelimit import check_rate_limit
+from app.services.redis.ratelimit import check_rate_limit
 
 logger = get_logger(__name__)
 

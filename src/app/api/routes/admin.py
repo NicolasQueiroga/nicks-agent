@@ -9,7 +9,7 @@ from app.core.json import json_loads
 from app.core.logging import get_logger
 from app.core.security import is_admin_key
 from app.schemas import DeadLetterAckResponse, DeadLetterClearResponse, DeadLetterListResponse
-from app.services.redis_client import get_redis
+from app.services.redis.client import get_redis
 from app.worker.tasks import DEAD_LETTER_KEY
 
 logger = get_logger(__name__)

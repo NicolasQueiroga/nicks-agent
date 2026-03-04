@@ -22,9 +22,9 @@ from app.schemas import (
     RunResponse,
     UserResponse,
 )
-from app.services.chat_runner import start_generation_task
-from app.services.redis_events import get_events_from_db, stream_events, stream_exists
-from app.services.run_lock import request_cancellation
+from app.services.redis.events import get_events_from_db, stream_events, stream_exists
+from app.services.runs.generator import start_generation_task
+from app.services.runs.lock import request_cancellation
 
 logger = get_logger(__name__)
 
