@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.6.0](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.5.0...v0.6.0) (2026-03-04)
+
+
+### Features
+
+* event durability and worker hardening ([#34](https://github.com/NicolasQueiroga/nicks-agent/issues/34)) ([a8d6ead](https://github.com/NicolasQueiroga/nicks-agent/commit/a8d6eadcbad79a275fa2c483ff98acfbb374d017))
+* run centric dashboard ([#33](https://github.com/NicolasQueiroga/nicks-agent/issues/33)) ([40c967f](https://github.com/NicolasQueiroga/nicks-agent/commit/40c967f58e036ab90d3f530f155ddca5c5dcda38))
+* set lowercase image name in Docker workflows ([#30](https://github.com/NicolasQueiroga/nicks-agent/issues/30)) ([6f99203](https://github.com/NicolasQueiroga/nicks-agent/commit/6f99203536c92c93f122a071cc2f1d4b199bcf9f))
+
+
+### Documentation
+
+* update TODO.md to reflect completed phases ([#32](https://github.com/NicolasQueiroga/nicks-agent/issues/32)) ([8a402eb](https://github.com/NicolasQueiroga/nicks-agent/commit/8a402ebc4af68c6d4d6ea3ac8d2a08f30ffdc2da))
+
 ## [0.5.0](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.4.1...v0.5.0) (2026-02-28)
 
 
