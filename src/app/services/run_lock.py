@@ -21,6 +21,15 @@ LOCK_ACQUIRE_TIMEOUT = 0.1  # Don't wait, fail fast
 # Policy for handling concurrent runs
 ConcurrentRunPolicy = Literal["reject", "queue", "cancel_previous"]
 
+# Lua script: atomic check-and-delete (release only if we hold the lock)
+_LUA_RELEASE_IF_OWNER = """
+if redis.call("get", KEYS[1]) == ARGV[1] then
+    return redis.call("del", KEYS[1])
+else
+    return 0
+end
+"""
+
 
 def _lock_key(thread_id: str) -> str:
     """Get the Redis key for a thread's run lock."""
@@ -80,16 +89,7 @@ async def release_run_lock(thread_id: str, run_id: str) -> bool:
     redis = await get_redis()
     key = _lock_key(thread_id)
 
-    # Lua script: only delete if we hold the lock
-    lua_script = """
-    if redis.call("get", KEYS[1]) == ARGV[1] then
-        return redis.call("del", KEYS[1])
-    else
-        return 0
-    end
-    """
-
-    result = await redis.eval(lua_script, 1, key, run_id)
+    result = await redis.eval(_LUA_RELEASE_IF_OWNER, 1, key, run_id)
     released = bool(result)
 
     if released:

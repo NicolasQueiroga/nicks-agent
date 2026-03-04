@@ -95,19 +95,16 @@ async def get_cache_stats() -> dict[str, Any]:
     """
     Get cache statistics.
 
+    Uses Redis INFO for global hit/miss rates instead of scanning keys
+    (SCAN is O(n) and too slow at scale).
+
     Returns:
         Dict with cache info
     """
     redis = await get_redis()
     info = await redis.info("stats")
 
-    # Count cache keys using SCAN (non-blocking, unlike KEYS)
-    count = 0
-    async for _ in redis.scan_iter(match="cache:llm:*", count=100):
-        count += 1
-
     return {
-        "cache_keys": count,
         "keyspace_hits": info.get("keyspace_hits", 0),
         "keyspace_misses": info.get("keyspace_misses", 0),
     }
