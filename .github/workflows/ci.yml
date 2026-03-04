@@ -116,7 +116,6 @@ jobs:
       - name: Run tests with coverage
         run: |
           uv run pytest tests/ \
-            --ignore=tests/test_llm_providers.py \
             -v \
             --tb=short \
             --cov=src/app \

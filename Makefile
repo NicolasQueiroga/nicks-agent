@@ -134,13 +134,13 @@ redis-cli: ## Open redis CLI
 
 ##@ Testing
 test: ## Run tests
-	uv run pytest tests/ --ignore=tests/services/test_llm_providers.py
+	uv run pytest tests/
 
 test-v: ## Run tests with verbose output
-	uv run pytest tests/ -v --ignore=tests/services/test_llm_providers.py
+	uv run pytest tests/ -v
 
 test-cov: ## Run tests with coverage
-	uv run pytest tests/ --cov=src/app --cov-report=term-missing --ignore=tests/services/test_llm_providers.py
+	uv run pytest tests/ --cov=src/app --cov-report=term-missing
 
 ##@ Code Quality
 lint: ## Run linter (ruff check)
@@ -186,7 +186,7 @@ ci: ## Run all CI checks locally before pushing
 	@echo "${YELLOW}⚠ Type check complete (warnings only)${RESET}"
 	@echo ""
 	@echo "${YELLOW}[5/5] Running tests...${RESET}"
-	uv run pytest tests/ --ignore=tests/services/test_llm_providers.py -v --tb=short
+	uv run pytest tests/ -v --tb=short
 	@echo "${GREEN}✓ Tests OK${RESET}"
 	@echo ""
 	@echo "${GREEN}══════════════════════════════════════${RESET}"
