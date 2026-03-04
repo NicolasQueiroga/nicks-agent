@@ -175,6 +175,61 @@ class RunEventResponse(BaseSchema):
     created_at: datetime
 
 
+# Run Stats schema
+class RunStatsResponse(BaseSchema):
+    """Run statistics response."""
+
+    total: int = 0
+    by_status: dict[str, int] = Field(default_factory=dict)
+    avg_duration_ms: float | None = None
+
+
+# Run action responses
+class RunCancelResponse(BaseSchema):
+    """Response after cancelling a run."""
+
+    run_id: str
+    status: str
+
+
+class RunRetryResponse(BaseSchema):
+    """Response after retrying a run."""
+
+    original_run_id: str
+    new_run: RunResponse
+
+
+# Admin schemas
+class DeadLetterEntry(BaseSchema):
+    """Single dead-letter entry."""
+
+    run_id: str | None = None
+    task_id: str | None = None
+    error: str | None = None
+    retries: int | None = None
+    ts: str | None = None
+
+
+class DeadLetterListResponse(BaseSchema):
+    """Response listing dead-letter entries."""
+
+    dead_letters: list[dict[str, Any]] = Field(default_factory=list)
+    count: int = 0
+
+
+class DeadLetterAckResponse(BaseSchema):
+    """Response after acknowledging a dead letter."""
+
+    run_id: str
+    removed: int
+
+
+class DeadLetterClearResponse(BaseSchema):
+    """Response after clearing all dead letters."""
+
+    cleared: int
+
+
 # SSE Event schemas
 class SSEEvent(BaseSchema):
     """Server-Sent Event format."""

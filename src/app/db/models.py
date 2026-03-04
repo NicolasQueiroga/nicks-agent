@@ -89,6 +89,12 @@ class User(Base):
             unique=True,
             postgresql_where=text("email IS NOT NULL"),
         ),
+        Index(
+            "ix_users_api_key_hash",
+            "api_key_hash",
+            unique=True,
+            postgresql_where=text("api_key_hash IS NOT NULL"),
+        ),
         Index("ix_users_created_at", "created_at"),
         Index("ix_users_is_active", "is_active"),
     )
