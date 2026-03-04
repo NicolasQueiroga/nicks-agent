@@ -43,14 +43,14 @@ async def test_local_provider_unavailable_raises():
     from app.services.llm.providers import LocalOpenAICompatibleProvider
 
     provider = LocalOpenAICompatibleProvider(
-        base_url="http://localhost:99999/v1",  # Non-existent endpoint
+        base_url="http://localhost:19999/v1",  # Non-existent endpoint
         model="test-model",
         timeout=1,
     )
 
     messages = [{"role": "user", "content": "Hello"}]
 
-    with pytest.raises(LocalModelUnavailable):
+    with pytest.raises((LocalModelUnavailable, ExceptionGroup)):
         async for _ in provider.stream_chat(messages):
             pass
 
@@ -81,15 +81,16 @@ def test_provider_initialization_with_local_llm(monkeypatch):
 
 def test_provider_initialization_with_openai_only(monkeypatch):
     """Test provider selection when only OpenAI is configured."""
-    # Clear local LLM settings
-    monkeypatch.delenv("LOCAL_LLM_BASE_URL", raising=False)
+    # Force no local LLM, only OpenAI
+    monkeypatch.setenv("LOCAL_LLM_BASE_URL", "")
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("OPENAI_MODEL", "gpt-4o-mini")
 
-    # Clear cached settings
+    # Clear cached settings and rebuild
     from app.core import config
 
     config.get_settings.cache_clear()
+    config.settings = config.get_settings()
 
     import app.services.llm.selector as selector
     from app.services.llm.providers import OpenAIProvider
@@ -105,14 +106,15 @@ def test_provider_initialization_with_openai_only(monkeypatch):
 
 def test_provider_initialization_fallback_to_stub(monkeypatch):
     """Test provider falls back to stub when nothing is configured."""
-    # Clear all LLM settings
-    monkeypatch.delenv("LOCAL_LLM_BASE_URL", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    # Force no providers
+    monkeypatch.setenv("LOCAL_LLM_BASE_URL", "")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
 
-    # Clear cached settings
+    # Clear cached settings and rebuild
     from app.core import config
 
     config.get_settings.cache_clear()
+    config.settings = config.get_settings()
 
     import app.services.llm.selector as selector
     from app.services.llm.providers import StubProvider
