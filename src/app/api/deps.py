@@ -13,7 +13,7 @@ from app.core.security import (
 )
 from app.db.models import User
 from app.db.session import get_db
-from app.services.user_auth import UserDisabledError, get_user_by_api_key, update_last_seen
+from app.services.auth import UserDisabledError, get_user_by_api_key, update_last_seen
 
 # Type aliases for common dependencies
 DbSession = Annotated[AsyncSession, Depends(get_db)]
