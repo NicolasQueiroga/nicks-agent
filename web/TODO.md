@@ -1,11 +1,15 @@
-# Admin Dashboard TODO
+# Admin Dashboard — Frontend Roadmap
 
-## Completed Features ✅
+The admin dashboard is a React + TypeScript + Vite application for managing the API backend.
+It is **not** the end-user webapp — that is Phase 13 (see main TODO.md).
+
+---
+
+## Completed ✅
 
 ### Authentication & Onboarding
 - [x] Login page with API key authentication
-- [x] Onboarding flow for first admin user creation
-- [x] Admin user system (`is_admin` flag)
+- [x] Onboarding flow for first admin user creation (`is_admin` flag)
 - [x] Auto-redirect to onboarding if no admin exists
 
 ### Dashboard
@@ -48,39 +52,31 @@
 - [x] Auto-resizing textarea
 
 ### UI Components
-- [x] Pagination component with URL state
-- [x] Dropdown component
-- [x] Dialog component
-- [x] Badge, Button, Card, Input components
-- [x] ChatMessage component with run details
-- [x] EventTimeline component
-- [x] ErrorBoundary component
-- [x] CopyButton component with visual feedback
+- [x] Pagination, Dropdown, Dialog
+- [x] Badge, Button, Card, Input
+- [x] ChatMessage with run details
+- [x] EventTimeline
+- [x] ErrorBoundary
+- [x] CopyButton with visual feedback
 
-### UX Polish
-- [x] Copy button feedback (checkmark + "Copied!" for 2s)
-- [x] Fix infinite loading spinner on empty threads
-- [x] User message text color in playground (dark mode)
-- [x] Event timeline filter labels (show full labels, no duplicates)
-
-### Performance & Code Quality
-- [x] Code splitting for routes (lazy loading)
+### Performance
+- [x] Code splitting with lazy loading (~307KB main bundle)
 - [x] Error boundaries for critical sections
 - [x] React Query with optimized staleTime settings
-- [x] Constants file for centralized configuration
-- [x] Disabled refetchOnWindowFocus to reduce API calls
 - [x] Admin API key bypasses rate limiting
 
 ---
 
-## Pending Features
+## Pending
 
-### Playground Enhancements
-- [ ] Slash commands (`/clear`, `/system`, etc.)
-- [ ] File upload support
-- [ ] Image upload support
-- [ ] Audio upload support
-- [ ] Code syntax highlighting in markdown
+### Event Timeline (align with enriched event system)
+- [ ] Display new event types: `run.started`, `llm.request`, `llm.cache_hit`
+- [ ] Show `duration_ms`, `model`, `input_message_count` from `run.completed`
+- [ ] Show `error_type` from `run.failed`
+
+### Runs Page
+- [ ] Dead-letter inspection panel (`GET /v1/admin/dead-letters`)
+- [ ] Acknowledge/clear dead letters from UI
 
 ### Users Page
 - [ ] Create new user form
@@ -88,19 +84,24 @@
 
 ### Settings Page
 - [ ] LLM provider configuration
-- [ ] System settings
+- [ ] System settings display
 - [ ] API key management
 
+### Playground Enhancements
+- [ ] Code syntax highlighting in markdown
+- [ ] Slash commands (`/clear`, `/system`, etc.)
+- [ ] File upload support
+
 ### General
-- [ ] Dark/light theme toggle
-- [ ] Mobile responsive improvements
-- [ ] Loading skeletons (replace spinners)
 - [ ] Toast notifications
+- [ ] Dark/light theme toggle
+- [ ] Loading skeletons (replace spinners)
+- [ ] Mobile responsive improvements
 
 ---
 
 ## Technical Debt
-- [ ] Add tests (Vitest + React Testing Library)
+- [ ] Tests (Vitest + React Testing Library)
 - [ ] Storybook for component documentation
 - [ ] Virtual scrolling for very large message lists
 - [ ] Optimistic updates for mutations

@@ -1,6 +1,6 @@
 # Private Resources
 
-Development and operational resources for Nick's API.
+Development and operational resources for Nick's Agent API.
 
 ## Structure
 
@@ -32,12 +32,14 @@ priv/
 | Folder | Description |
 |--------|-------------|
 | **Health** | Health check (no auth) |
-| **Users (Admin)** | Create, list, get, delete users |
+| **Onboarding** | Create first admin user |
+| **Users (Admin)** | Create, list, get, delete, promote/demote users |
 | **Users (Self)** | Get profile, regenerate own key |
 | **Messages (Simple API)** | Send/get messages using main thread |
 | **Threads** | Manage sub-threads |
 | **Messages (Thread API)** | Send/get messages in specific threads |
-| **Runs** | Get status, cancel, stream events |
+| **Runs** | Get status, cancel, retry, stream events, get details |
+| **Admin** | Dead-letter inspection and management |
 
 ### Features
 
