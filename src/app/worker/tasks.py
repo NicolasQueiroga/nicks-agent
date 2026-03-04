@@ -238,9 +238,7 @@ def prune_old_runs() -> dict[str, Any]:
         async with get_db_context() as db:
             # Pass 1: soft-delete runs past the retention window
             soft_result = await db.execute(
-                select(Run)
-                .where(Run.created_at < soft_cutoff)
-                .where(Run.deleted_at.is_(None))
+                select(Run).where(Run.created_at < soft_cutoff).where(Run.deleted_at.is_(None))
             )
             soft_runs = soft_result.scalars().all()
             now = datetime.now(UTC)
@@ -250,9 +248,7 @@ def prune_old_runs() -> dict[str, Any]:
             # Pass 2: hard-delete runs past the grace period
             # Cascades to run_events automatically (FK ondelete=CASCADE)
             hard_result = await db.execute(
-                select(Run)
-                .where(Run.deleted_at.is_not(None))
-                .where(Run.deleted_at < hard_cutoff)
+                select(Run).where(Run.deleted_at.is_not(None)).where(Run.deleted_at < hard_cutoff)
             )
             hard_runs = hard_result.scalars().all()
             for run in hard_runs:
@@ -277,4 +273,3 @@ def prune_old_runs() -> dict[str, Any]:
         "soft_cutoff": soft_cutoff.isoformat(),
         "hard_cutoff": hard_cutoff.isoformat(),
     }
-

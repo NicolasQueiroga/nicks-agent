@@ -108,9 +108,7 @@ async def run_generation(
     try:
         async with get_db_context() as db:
             # Check if already completed (idempotency)
-            result = await db.execute(
-                select(Run.status, Run.metadata_).where(Run.id == run_id)
-            )
+            result = await db.execute(select(Run.status, Run.metadata_).where(Run.id == run_id))
             row = result.one_or_none()
             if row is None:
                 logger.error("run_not_found", run_id=run_id)
@@ -126,9 +124,7 @@ async def run_generation(
             # Resolve user_id from thread
             from app.db.models import Thread
 
-            thread_result = await db.execute(
-                select(Thread.user_id).where(Thread.id == thread_id)
-            )
+            thread_result = await db.execute(select(Thread.user_id).where(Thread.id == thread_id))
             user_id: str | None = thread_result.scalar()
 
             # Check if cancellation was requested before we started
@@ -289,9 +285,7 @@ async def run_generation(
 
             # Calculate duration
             duration_ms = (
-                int((time.monotonic() - generation_start) * 1000)
-                if generation_start
-                else None
+                int((time.monotonic() - generation_start) * 1000) if generation_start else None
             )
 
             # --- Persist all meaningful events to DB ---
@@ -303,9 +297,7 @@ async def run_generation(
             else:
                 await _stage_event_to_db(db, run_id, 3, "llm.request", llm_request_data)
 
-            await _stage_event_to_db(
-                db, run_id, seq, "message.created", msg_created_data
-            )
+            await _stage_event_to_db(db, run_id, seq, "message.created", msg_created_data)
             await _stage_event_to_db(
                 db,
                 run_id,
