@@ -1,14 +1,18 @@
-Here’s the updated **production-heavyweight TODO**, with the **ephemeral sandbox executor spec appended** and the roadmap adjusted to **Celery** + a final **Kubernetes deployment** step.
+# Nick's Agent — Production Roadmap
+
+> Personal super-agent platform: tool execution, sandboxed environments,
+> hierarchical memory, agent skills, and a webapp frontend.
+> Designed for **10M+ simultaneous users** and **1000+ concurrent sandbox executions**.
 
 ---
 
-## Phase 0 — Repo + DevEx foundation
+## Phase 0 — Repo + DevEx foundation ✅
 
-* [ ] `uv` setup: `pyproject.toml`, `uv sync`, `uv lock`
-* [ ] `ruff` + `mypy` + `pytest` + `pre-commit`
-* [ ] Docker: `Dockerfile`, `.dockerignore`, `docker-compose.yml` (pgvector + redis)
-* [ ] Config via `pydantic-settings` + `.env.example`
-* [ ] Structured logging (JSON), request_id correlation, secret redaction
+* [x] `uv` setup: `pyproject.toml`, `uv sync`, `uv lock`
+* [x] `ruff` + `mypy` + `pytest` + `pre-commit`
+* [x] Docker: `Dockerfile`, `.dockerignore`, `docker-compose.yml` (pgvector + redis)
+* [x] Config via `pydantic-settings` + `.env.example`
+* [x] Structured logging (JSON), request_id correlation, secret redaction
 
 ---
 
@@ -28,393 +32,416 @@ Here’s the updated **production-heavyweight TODO**, with the **ephemeral sandb
 ## Phase 2 — Run lifecycle hardening ✅
 
 * [x] Idempotency: `Idempotency-Key` on `POST /messages` → return same run_id
-* [x] One active run per thread:
-
-  * [x] Redis lock: `lock:thread:{thread_id}:run`
-  * [x] Policy: cancel-previous (new message cancels in-progress run)
-* [x] Run cancellation:
-
-  * [x] `POST /v1/runs/{run_id}/cancel`
-  * [x] cancel flag stored in Redis and checked in generation loop
-  * [x] emit `run.cancelled`
-* [x] Retry policy for transient failures:
-
-  * [x] retry count metadata
-  * [x] backoff rules
-  * [x] “retry run” endpoint (`POST /v1/runs/{id}/retry`)
+* [x] One active run per thread (Redis lock + cancel-previous policy)
+* [x] Run cancellation: cancel flag in Redis, checked in generation loop
+* [x] Retry policy: exponential backoff, retry endpoint
 
 ---
 
 ## Phase 2.5 — Admin Dashboard ✅
 
-**React + TypeScript + Vite admin interface for managing the API.**
+**React + TypeScript + Vite admin interface.**
 
-### Core Features
-* [x] Authentication & onboarding flow
-* [x] First admin user creation with `is_admin` flag
-* [x] Dashboard with overview stats
-* [x] Users page with hierarchical navigation (Users → Threads → Chat)
-* [x] Runs page with table layout, status tabs, time filters
-* [x] Playground with SSE streaming and markdown rendering
-* [x] URL-based state for shareable deep links
-* [x] Promote/demote admin UI
+* [x] Auth + onboarding flow, admin user system
+* [x] Run-centric dashboard (scalable for 10M+ users)
+* [x] Users → Threads → Chat hierarchical navigation
+* [x] SSE playground with streaming + markdown rendering
+* [x] Code splitting, error boundaries, React Query
 
-### Run-Centric Dashboard (Scalable for 10M+ users)
-* [x] Server-side `/v1/runs/stats` endpoint for efficient aggregation
-* [x] Table view with status tabs and counts
-* [x] Time range filters (1h, 24h, 7d, 30d, all)
-* [x] Jump to chat context (click run → navigate to message)
-* [x] Smart auto-expand: Failed/cancelled runs expand automatically
-* [x] Event timeline visualization
-* [x] Run retry/cancel actions from chat view
-
-### Performance & Code Quality
-* [x] Code splitting with lazy loading (reduced bundle from 531KB to 307KB)
-* [x] Error boundaries for critical sections
-* [x] React Query with optimized staleTime settings
-* [x] Admin API key bypasses rate limiting
-* [x] Message pagination (50 per page)
-
-### Backend Improvements
-* [x] Added `user_id` to RunResponse for instant navigation
-* [x] Cancelled runs store `message_id` for consistent navigation
-* [x] Migration to backfill `message_id` for existing cancelled runs
-* [x] Tests for `/v1/runs/stats` endpoint
-
-### UX Polish & Bug Fixes
-* [x] Copy button feedback (checkmark + "Copied!" state)
-* [x] Fix infinite loading on empty threads
-* [x] User message text color in dark mode
-* [x] Event timeline filter labels (no duplicates)
-
-**Pending:**
-* [ ] Slash commands, file/image/audio upload
-* [ ] Settings page for LLM provider config
-* [ ] Frontend tests (Vitest + React Testing Library)
-
-See `web/TODO.md` for detailed frontend roadmap.
+See `web/TODO.md` for frontend-specific items.
 
 ---
 
-## Phase 2.6 — Python 3.14 + UUIDv7 Migration ✅
+## Phase 2.6 — Python 3.14 + UUIDv7 ✅
 
-**Upgraded to Python 3.14 for stdlib UUIDv7 support.**
-
-* [x] Upgrade from Python 3.12 to 3.14
-* [x] Replace `uuid4()` with `uuid7()` across all models (Users, Threads, Messages, Runs, RunEvents)
-* [x] Message ordering now uses `ORDER BY id` (UUIDv7 = natural chronological order)
-* [x] Removed `uuid7` third-party package (using stdlib)
-
-**Benefits:**
-- Time-ordered UUIDs: Messages sort correctly even with same-second timestamps
-- Better B-tree index performance (sequential inserts vs random)
-- Natural sorting: `ORDER BY id` gives chronological order
-- RFC 9562 compliant (official IETF standard)
+* [x] stdlib `uuid7()` across all models (RFC 9562)
+* [x] `ORDER BY id` gives chronological order (no timestamp dependency)
+* [x] Better B-tree performance from sequential inserts
 
 ---
 
 ## Phase 2.7 — SQLAlchemy Async Fixes ✅
 
-**Fixed greenlet errors in async SQLAlchemy operations.**
-
-* [x] Use `contains_eager()` when joining Thread in runs list (avoids duplicate JOINs)
-* [x] Refresh user after `update_last_seen()` to prevent expired attribute access
-* [x] Proper eager loading patterns for relationships
+* [x] `contains_eager()`, `db.refresh()`, proper eager loading patterns
 
 ---
 
-## Phase 3 — Celery migration (API thin, workers do the work) ✅
+## Phase 3 — Celery migration ✅
 
-**Replace in-process asyncio background generation with Celery tasks.**
+* [x] Redis broker, `generate_run` task, SSE streams from Redis
+* [x] Retries with exponential backoff, hard + soft time limits
+* [x] Dead-letter strategy: failed tasks → `dead_letter:runs` Redis list
+* [x] Admin endpoints: `GET/DELETE /v1/admin/dead-letters`
 
-* [x] Celery setup (Redis broker; results optional)
-* [x] Task: `generate_run(run_id)`
-
-  * [x] updates run status
-  * [x] emits token events to Redis stream
-  * [x] persists assistant message to Postgres
-* [x] API responsibilities:
-
-  * [x] enqueue Celery task
-  * [x] SSE streams from Redis stream
-* [x] Worker reliability:
-
-  * [x] retries/backoff
-  * [ ] dead-letter strategy (or failed state + alert)
-  * [x] task time limits (hard + soft)
-
-**Notes:**
-- Toggle with `USE_CELERY=true` environment variable
-- Worker: `make worker` or `docker compose --profile worker up`
-- Beat scheduler: `make beat` or `docker compose --profile beat up`
-- Monitoring: `make flower` (port 5555)
+**Notes:** `USE_CELERY=true` for production, asyncio for dev.
 
 ---
 
-## Phase 4 — Event durability + replay
+## Phase 4 — Event durability + replay ✅
 
-* [ ] Persist key events into Postgres `run_events` (or all events)
-* [ ] SSE “auto replay”:
-
-  * [ ] from Redis if available
-  * [ ] fallback to DB if stream trimmed/expired
-* [ ] Retention policy:
-
-  * [ ] Redis stream MAXLEN and TTL
-  * [ ] DB prune job (Celery beat) for old events/runs
-
----
-
-## Phase 5 — Context manager (prompt reduction + speed)
-
-* [ ] Rolling thread summary:
-
-  * [ ] add `threads.summary` (or separate table)
-  * [ ] Celery job updates summary every N messages
-* [ ] Token budgeting + packing:
-
-  * [ ] enforce max input tokens
-  * [ ] deterministic truncation policy
-* [ ] Tool/output compression foundation:
-
-  * [ ] store full tool outputs in DB/files
-  * [ ] create digest for prompt inclusion
+* [x] Critical events persisted to Postgres `run_events`
+* [x] SSE auto-replay: Redis first, DB fallback (`get_events_from_db`)
+* [x] Retention: Redis MAXLEN/TTL + DB prune job (soft-delete → hard-delete cascade)
+* [x] Enriched event data: `user_id`, `trigger_message_id`, `model`, `duration_ms`, `input_message_count`
+* [x] New events: `run.started`, `llm.request`, `llm.cache_hit`
+* [x] All meaningful events persisted to DB (not just terminal states)
+* [x] Consistent data between Redis and DB for `run.cancelled`
+* [x] Removed redundant `error` event (only `run.failed` with `error_type`)
 
 ---
 
-## Phase 6 — Real memory with pgvector
+## Phase 5 — Context manager ✅
 
-* [ ] Embeddings pipeline (Celery):
-
-  * [ ] embed messages and store in `memory_items`
-  * [ ] cache embeddings by hash in Redis
-* [ ] Retrieval:
-
-  * [ ] top-k semantic recall per user message
-  * [ ] “prompt packer” includes minimal spans
-* [ ] Ingestion endpoints:
-
-  * [ ] `/v1/ingest/text`
-  * [ ] `/v1/ingest/file` (optional)
-  * [ ] chunking + metadata + idempotent ingestion
+* [x] Short-term memory capped at 15 messages (`short_term_memory_size`)
+* [x] Context assembly: Redis short-term memory with Postgres fallback
+* ~~Token budgeting~~ — removed (15 messages never overflows 128k models; Phase 6 prompt packer replaces this)
+* ~~Summarization~~ — removed (lossy, expensive at scale; Phase 6 semantic retrieval replaces this)
 
 ---
 
-## Phase 7 — Tool system + safety policy (agent-grade)
+## Phase 6 — Hierarchical memory with pgvector
 
-* [ ] Tool registry:
+**Replace naive context loading with semantic retrieval.
+This is the real long-term memory layer — no lossy summarization.**
 
-  * [ ] strict Pydantic schemas per tool
-  * [ ] tool allowlist and permission tiers
-* [ ] Tool persistence:
+### 6.1 Embedding pipeline (async, non-blocking)
 
-  * [ ] `tool_runs` table (inputs/outputs/timing/error)
-  * [ ] tool events emitted to run stream (`tool.started`, `tool.finished`, `tool.result`)
-* [ ] SSRF/network protection:
+* [ ] Celery task: embed message on creation → store in `memory_items`
+* [ ] Configurable embedding model (local via Ollama or API: OpenAI, Cohere)
+* [ ] Cache embeddings by content hash in Redis (avoid re-embedding unchanged content)
+* [ ] Batch embedding support (bulk ingest, backfill)
 
-  * [ ] deny private ranges by default
-  * [ ] allowlist exceptions per tool category
-* [ ] Guardrails:
+### 6.2 Memory tiers (Letta/OpenClaw-inspired)
 
-  * [ ] timeouts everywhere
-  * [ ] max output sizes
-  * [ ] secrets redaction
+| Tier | Description | Storage | Injection |
+|------|-------------|---------|-----------|
+| **Core memory** | Always-in-context facts (name, prefs, active projects) | `user_core_memory` table (structured key-value) | Prepended as system message every run |
+| **Recall memory** | Searchable message history | `memory_items` (pgvector HNSW) | Top-k semantic recall per user message |
+| **Archival memory** | Long-term explicit facts ("remember this") | `memory_items` with `type='archival'` | Retrieved on demand via memory tools |
 
----
+* [ ] `user_core_memory` table: user_id, key, value, updated_at
+* [ ] Core memory CRUD endpoints: `GET/PUT /v1/users/{id}/core-memory`
+* [ ] Agent can self-update core memory via tool calls
+* [ ] HNSW index on `memory_items.embedding` (ivfflat for < 1M rows, HNSW for scale)
+* [ ] Prompt packer: inject summary of recalled memories, not raw chunks
 
-## Phase 8 — Ephemeral sandbox executor (your CLI runs here)
+### 6.3 Retrieval
 
-This is the “contract” layer that makes your future C CLI plug-in cleanly.
+* [ ] Top-k semantic recall per user message (configurable k, default 5)
+* [ ] Hybrid search: vector similarity + keyword (for exact matches like dates, IDs)
+* [ ] Relevance scoring and deduplication before injection
+* [ ] Token-aware packing: retrieved memories compete with message history for budget
 
-### 8.1 Sandbox Executor service/module
+### 6.4 Ingestion endpoints
 
-* [ ] `sandbox_executor.run()` (server-side)
+* [ ] `POST /v1/ingest/text` — text + metadata → chunk → embed → store
+* [ ] `POST /v1/ingest/file` — file upload → extract text → chunk → embed
+* [ ] Idempotent ingestion (content hash dedup)
+* [ ] Chunking strategies: fixed-size, semantic, document-aware
 
-  * [ ] input: tool_name + typed args (NOT raw commands from model)
-  * [ ] resolves to allowlisted command + args
-  * [ ] runs in an ephemeral container/process sandbox
-  * [ ] returns `ToolResult { ok, exit_code, stdout, stderr, json, artifacts, duration }`
-* [ ] Default policies:
+### 6.5 Memory tools (agent-callable)
 
-  * [ ] non-root user
-  * [ ] read-only base filesystem
-  * [ ] workspace mount optional (`/work`)
-  * [ ] `/tmp` as tmpfs
-  * [ ] CPU/mem/pids/file limits
-  * [ ] hard timeout kill
-
-### 8.2 I/O contract inside sandbox (stable interface)
-
-* [ ] Standard dirs:
-
-  * [ ] `/input/request.json`
-  * [ ] `/output/result.json`
-  * [ ] `/output/artifacts/*`
-* [ ] Require tools to support `--json` or write `/output/result.json`
-* [ ] Artifact handling:
-
-  * [ ] hash + size recorded
-  * [ ] persist artifacts (filesystem or object store later)
-
-### 8.3 Event streaming integration
-
-* [ ] Emit these into Redis stream:
-
-  * [ ] `tool.started`
-  * [ ] `tool.finished`
-  * [ ] `tool.result` (summary + parsed json, not huge blobs)
-  * [ ] optional `tool.log` chunks (rate-limited)
-
-### 8.4 “Typed tool wrappers” (tool composition)
-
-* [ ] Tools like `garden.schedule_irrigation(...)` map to a sandbox command
-* [ ] Agent never calls arbitrary `sandbox.exec`; it calls typed tools only
-* [ ] Store the resolved command and args in `tool_runs` for auditability
-
-### 8.5 Scheduling (important for sunrise irrigation example)
-
-Choose one (recommended is DB + worker):
-
-* [ ] `scheduled_actions` table + Celery Beat executor
-
-  * [ ] agent schedules action
-  * [ ] Celery executes at the time (calls sandbox CLI)
-    OR
-* [ ] CLI owns scheduling and persists independently (still log back into DB)
+* [ ] `memory.search(query)` — semantic search across recall + archival
+* [ ] `memory.remember(fact)` — store to archival memory
+* [ ] `memory.update_core(key, value)` — update core memory
+* [ ] `memory.forget(memory_id)` — soft-delete a memory item
 
 ---
 
-## Phase 9 — Heartbeat + autonomy (optional but “product-grade agent”)
+## Phase 7 — Tool system + agent skills
 
-* [ ] Celery Beat heartbeat:
+**The agent's hands. Typed, permissioned, auditable tool execution
+with an on-demand skill system inspired by OpenClaw.**
 
-  * [ ] check failed runs
-  * [ ] check scheduled actions
-  * [ ] generate periodic summary/digest
-* [ ] quiet hours + notification policies
+### 7.1 Tool registry
+
+* [ ] `tools` table: name, description, JSON Schema (params + return), category, permission_tier
+* [ ] Tool discovery endpoint: `GET /v1/tools` (agent reads this to know what's available)
+* [ ] Permission tiers: `safe` (read-only), `standard` (write), `dangerous` (system, network)
+* [ ] Per-user tool allowlists (not every user gets every tool)
+* [ ] MCP (Model Context Protocol) adapter: connect external MCP servers as tool sources
+
+### 7.2 Tool execution + persistence
+
+* [ ] `tool_runs` table: tool_name, input_params, output, duration_ms, error, run_id
+* [ ] Tool events emitted to Redis stream: `tool.started`, `tool.finished`, `tool.result`
+* [ ] Result caching: identical tool calls within TTL return cached result
+* [ ] Output size limits: truncate large outputs, store full result in DB/object store
+
+### 7.3 Agent skills (on-demand instruction loading)
+
+* [ ] `skills` table: name, description, prompt (markdown), tools_required, category
+* [ ] Skills are NOT always in context — agent loads them on demand (like OpenClaw's SKILL.md)
+* [ ] Skill prompt injected into context only when the agent decides it's relevant
+* [ ] Skill CRUD endpoints: `GET/POST/PUT/DELETE /v1/skills`
+* [ ] Built-in skills: web_search, code_review, file_management, scheduling
+* [ ] Skill composition: a skill can require other skills/tools as dependencies
+
+### 7.4 Safety policy
+
+* [ ] SSRF/network protection: deny private IP ranges by default, allowlist per tool
+* [ ] Timeouts everywhere (tool-level, skill-level, run-level)
+* [ ] Max output sizes enforced server-side
+* [ ] Secrets redaction in events, logs, and tool outputs
+* [ ] Human-in-the-loop: `dangerous` tier tools require explicit user approval
 
 ---
 
-## Phase 10 — Observability & operations
+## Phase 8 — Sandbox executor
 
-* [ ] Metrics:
+**Isolated execution environment for tool runs that need system access.
+Designed for Kubernetes Jobs at scale (1000+ concurrent sandboxes).**
 
-  * [ ] request latency
-  * [ ] run duration
-  * [ ] token counts
-  * [ ] cache hit rate
-  * [ ] tool execution durations/failures
-* [ ] Tracing (optional): OpenTelemetry
-* [ ] Admin endpoints:
+### 8.1 Sandbox executor service
 
-  * [ ] inspect run trace
-  * [ ] inspect tool runs
-  * [ ] inspect queue depth / worker health
+* [ ] `sandbox_executor.run(tool_name, args)` — server-side entry point
+* [ ] Input: typed tool name + validated args (never raw commands from model)
+* [ ] Resolves to allowlisted command + arguments
+* [ ] Returns `SandboxResult { ok, exit_code, stdout, stderr, json_output, artifacts, duration_ms }`
+
+### 8.2 Execution backends (pluggable)
+
+| Backend | Use Case | Isolation |
+|---------|----------|-----------|
+| **Local subprocess** | Dev mode | Process-level (low) |
+| **Docker container** | Staging, single-node prod | Container-level (medium) |
+| **Kubernetes Job** | Production at scale | Pod-level + namespace (high) |
+
+* [ ] Backend interface: `SandboxBackend.execute(spec) → SandboxResult`
+* [ ] K8s backend: submit Job, watch status, stream logs, collect artifacts
+* [ ] Resource quotas per user (CPU, memory, disk, max concurrent sandboxes)
+* [ ] Job TTL cleanup + automatic retry on transient failures
+* [ ] Backpressure: queue sandbox requests when at capacity, don't spawn unbounded
+
+### 8.3 Sandbox contract (stable I/O interface)
+
+* [ ] Standard dirs: `/input/request.json`, `/output/result.json`, `/output/artifacts/*`
+* [ ] Tools must support `--json` mode or write `/output/result.json`
+* [ ] Artifact handling: hash + size recorded, persist to object storage (S3/MinIO)
+
+### 8.4 Security policies
+
+* [ ] Non-root user inside sandbox
+* [ ] Read-only base filesystem, `/tmp` as tmpfs
+* [ ] Workspace mount optional (`/work`) — user's persistent workspace
+* [ ] CPU/memory/pids/file limits enforced via cgroups or K8s resource limits
+* [ ] Hard timeout kill (configurable per tool, default 60s)
+* [ ] Network policies: deny by default, allowlist per tool category
+* [ ] gVisor or seccomp profiles for additional kernel-level isolation
+
+### 8.5 Event streaming integration
+
+* [ ] Emit to Redis stream: `tool.started`, `tool.finished`, `tool.result`, `tool.log`
+* [ ] `tool.log` chunks rate-limited to prevent flooding
+* [ ] Large outputs: store in object store, emit reference URL in event
+
+### 8.6 Scheduling (agent-initiated deferred actions)
+
+* [ ] `scheduled_actions` table: action, args, scheduled_at, status, run_id
+* [ ] Celery Beat executor: check due actions every minute, dispatch to sandbox
+* [ ] Agent schedules via tool call: `scheduler.create(action, time)`
+* [ ] Cancellation: `scheduler.cancel(action_id)`
+* [ ] Audit trail: link scheduled action → tool run → run events
 
 ---
 
-## Phase 11 — Security hardening (even on Tailscale)
+## Phase 9 — Agent autonomy + heartbeat
 
-* [ ] payload size limits
+**Proactive agent behavior — the agent acts without being prompted.**
+
+### 9.1 Heartbeat system
+
+* [ ] Celery Beat task: runs every N minutes (configurable, default 30)
+* [ ] Agent reads a "heartbeat checklist" (like OpenClaw's HEARTBEAT.md but stored in DB)
+* [ ] Evaluates: any scheduled actions due? any failed runs to retry? any proactive tasks?
+* [ ] If nothing to do: log `HEARTBEAT_OK`, suppress notification
+* [ ] If action needed: execute tools, optionally notify user
+
+### 9.2 Proactive behaviors
+
+* [ ] Daily digest generation (summary of yesterday's activity)
+* [ ] Failed run monitoring: auto-retry or alert
+* [ ] Scheduled action execution
+* [ ] Quiet hours + notification policies (don't wake the user at 3am)
+
+### 9.3 Multi-step planning
+
+* [ ] Agent can decompose complex requests into sub-tasks
+* [ ] Sub-tasks tracked in `planned_steps` table
+* [ ] Progress reported via SSE events: `plan.step_started`, `plan.step_completed`
+* [ ] Human-in-the-loop checkpoints for critical steps
+
+---
+
+## Phase 10 — Observability (non-optional at 10M users)
+
+### 10.1 Distributed tracing
+
+* [ ] OpenTelemetry instrumentation: API → Celery → LLM → tools → sandbox
+* [ ] Trace ID propagated through entire request lifecycle
+* [ ] Spans: `http.request`, `run.generation`, `llm.call`, `tool.execution`, `sandbox.run`
+
+### 10.2 Metrics (Prometheus)
+
+* [ ] Request latency (p50, p95, p99)
+* [ ] Run duration by provider
+* [ ] Token usage (input, output, cached)
+* [ ] Cache hit rate (LLM cache, embedding cache)
+* [ ] Tool execution duration and failure rate
+* [ ] Sandbox queue depth and wait time
+* [ ] Memory retrieval latency
+* [ ] Celery queue depth per queue
+* [ ] Active WebSocket/SSE connections
+
+### 10.3 Admin endpoints
+
+* [ ] `GET /v1/admin/queue-depth` — Celery queue stats
+* [ ] `GET /v1/admin/worker-health` — worker status and heartbeats
+* [ ] `GET /v1/admin/run-trace/{run_id}` — full execution trace
+* [ ] `GET /v1/admin/tool-runs/{run_id}` — tool executions for a run
+
+### 10.4 Logging + alerting
+
+* [ ] Structured JSON logs with trace_id correlation
+* [ ] Log aggregation: Loki or ELK
+* [ ] Alerting: dead-letter queue growth, error rate spikes, sandbox timeout rate
+* [ ] Grafana dashboards for all metrics
+
+---
+
+## Phase 11 — Security hardening
+
+### 11.1 API security
+
+* [ ] Payload size limits (request body, file uploads)
 * [ ] Enhanced API key system:
-
-  * [ ] Multiple keys per user (name: "WhatsApp Bot", "CLI", etc.)
+  * [ ] Multiple keys per user (name: "CLI", "Webapp", "Mobile")
+  * [ ] Key scoping: read-only, read-write, admin, tool-execution
   * [ ] Optional expiry per key
-  * [ ] Key scoping (read-only, read-write, admin)
-  * [ ] Audit trail (last_used_at, last_used_ip)
+  * [ ] Audit trail: last_used_at, last_used_ip, usage_count
   * [ ] Soft revoke (is_active flag)
-* [ ] secrets redaction in events/logs/tool outputs
-* [ ] backup/export:
+* [ ] RBAC: role-based access control for multi-user deployments
 
-  * [ ] pg dumps
-  * [ ] workspace/artifacts backups
+### 11.2 Agent safety
+
+* [ ] Prompt injection detection (input/output scanning)
+* [ ] Tool call validation: schema enforcement before execution
+* [ ] Skill security: review and signing for third-party skills
+* [ ] Secrets redaction in all events, logs, and tool outputs
+* [ ] Rate limiting per user per tool category
+
+### 11.3 Data protection
+
+* [ ] Encryption at rest (Postgres TDE or volume-level)
+* [ ] Backup strategy: pg_dump + artifact snapshots to object storage
+* [ ] Data export: `GET /v1/users/{id}/export` (GDPR-style)
+* [ ] Soft-delete everywhere with configurable retention
 
 ---
 
-## Phase 12 — Kubernetes deployment (last major step)
+## Phase 12 — Kubernetes deployment
 
-### 12.1 Containerization and separation
+### 12.1 Container strategy
 
-* [ ] Separate images (or same image, different entrypoints):
+| Component | Replicas | Scaling |
+|-----------|----------|---------|
+| **API** | 3+ | HPA on CPU/request count |
+| **Celery workers (generation)** | Auto | HPA on queue depth |
+| **Celery workers (embedding)** | Auto | HPA on queue depth |
+| **Celery workers (tools)** | Auto | HPA on queue depth |
+| **Celery Beat** | 1 (leader election) | N/A |
+| **Sandbox Jobs** | 0-1000+ | Queue-based backpressure |
 
-  * [ ] API deployment
-  * [ ] Celery worker deployment
-  * [ ] Celery beat deployment
-  * [ ] (optional) sandbox runner as separate job executor pattern
+* [ ] Same Docker image, different entrypoints per component
 * [ ] Health/readiness probes for each component
+* [ ] Separate Celery queues: `generation`, `embedding`, `tools`, `default`
 
-### 12.2 K8s manifests/Helm
+### 12.2 Helm chart
 
-* [ ] Helm chart or Kustomize:
+* [ ] Deployments: api, worker-generation, worker-embedding, worker-tools, beat
+* [ ] Services: api (ClusterIP), api-external (LoadBalancer/Ingress)
+* [ ] ConfigMaps + Secrets (env vars, API keys)
+* [ ] HPA definitions per deployment
+* [ ] PodDisruptionBudgets for zero-downtime deploys
 
-  * [ ] Deployments: api, worker, beat
-  * [ ] Services: api
-  * [ ] ConfigMaps + Secrets
-  * [ ] Ingress (optional; if Tailscale-only, can be internal)
-* [ ] Resources:
+### 12.3 Data layer
 
-  * [ ] requests/limits for CPU/mem
-  * [ ] HPA (optional)
-* [ ] Storage:
+* [ ] **Postgres**: Managed service (RDS, CloudNativePG) with read replicas
+* [ ] **PgBouncer**: Connection pooling in front of Postgres (essential at 10M users)
+* [ ] **Redis**: Redis Cluster or managed (ElastiCache) with persistence
+* [ ] **Object storage**: S3/MinIO for artifacts, file uploads, large tool outputs
+* [ ] Table partitioning: `messages` and `run_events` partitioned by month
 
-  * [ ] Postgres: managed service or StatefulSet
-  * [ ] Redis: managed or StatefulSet
-  * [ ] workspace/artifacts: PVC or object storage (MinIO/S3)
+### 12.4 Sandbox in K8s
 
-### 12.3 Sandbox in Kubernetes (important design choice)
+* [ ] Each sandbox run = short-lived K8s Job in isolated namespace
+* [ ] Resource quotas per namespace (per-user limits)
+* [ ] Network policies: deny-all default, allowlist per tool
+* [ ] Artifact collection via shared PVC or direct S3 upload
+* [ ] Job TTL controller for automatic cleanup
+* [ ] Admission webhook: validate sandbox specs before creation
 
-Pick an execution model:
+### 12.5 Production runtime
 
-**A) In-worker sandbox (simpler)**
-
-* Worker runs containerized command execution via local runtime (less ideal in k8s)
-
-**B) Kubernetes Jobs per tool run (best isolation)**
-
-* Each sandbox tool run becomes a short-lived K8s Job
-* Strong isolation + resource limits
-* Worker submits Job, watches status, collects logs/artifacts
-* Emit events as the Job progresses
-
-Add TODOs:
-
-* [ ] implement “sandbox run = k8s job” backend
-* [ ] artifact collection strategy (PVC or object store)
-* [ ] job TTL cleanup + retries
-
-### 12.4 Production runtime concerns
-
-* [ ] DB migrations job (initContainer or helm hook)
-* [ ] rolling deploy strategy
-* [ ] log aggregation (Loki/ELK) optional
-* [ ] metrics stack (Prometheus/Grafana) optional
+* [ ] DB migrations as Helm pre-upgrade hook (or init container)
+* [ ] Rolling deploy with readiness gates
+* [ ] Canary deployments for API changes
+* [ ] GitOps: ArgoCD or Flux for declarative deployments
 
 ---
 
-## Architecture Refactoring (when needed)
+## Phase 13 — Webapp frontend
 
-**Current structure is fine for now.** Refactor when:
+**React webapp that consumes the API — the super-agent UI.**
 
-* [ ] `models.py` exceeds 500 lines → Split into `db/models/` directory
-* [ ] Adding tools system (Phase 7) → Create `services/tools/` directory
-* [ ] Adding memory/RAG (Phase 6) → Create `services/memory/` directory
-* [ ] Redis files become hard to manage → Group into `services/redis/` directory
+### 13.1 Core experience
 
-**Recommended future structure:**
+* [ ] Chat interface with SSE streaming (extend existing admin playground)
+* [ ] Tool execution visualization (live sandbox output, artifact preview)
+* [ ] Memory browser: search, inspect, edit core/archival memory
+* [ ] Skill management: install, configure, enable/disable skills
+* [ ] Run inspector: full execution trace with tool calls and events
+
+### 13.2 Agent configuration
+
+* [ ] Core memory editor (like OpenClaw's SOUL.md but GUI)
+* [ ] Tool permissions manager (per-tool toggle, approval workflows)
+* [ ] Heartbeat/scheduled actions dashboard
+* [ ] LLM provider configuration (model selection, local vs API)
+
+### 13.3 Multi-agent support (future)
+
+* [ ] Multiple agents per user, each with own skills/tools/memory
+* [ ] Agent-to-agent messaging (delegation)
+* [ ] Shared memory spaces between agents
+
+---
+
+## Architecture evolution
+
+**Current structure works through Phase 5. Restructure as needed:**
+
 ```
 services/
-├── redis/           # Group all Redis services
-│   ├── client.py
-│   ├── cache.py
-│   ├── events.py
-│   ├── memory.py
-│   └── ratelimit.py
-├── llm/             # Already good
-├── runs/            # Group run-related (runner, locking, cancellation)
-├── tools/           # Future: tool execution
-└── memory/          # Future: pgvector RAG
+├── redis/           # Client, cache, events, ratelimit
+├── llm/             # Provider abstraction (already exists)
+├── runs/            # Runner, locking, cancellation
+├── memory/          # Phase 6: embedding, retrieval, core memory
+├── tools/           # Phase 7: registry, execution, skills
+├── sandbox/         # Phase 8: executor, backends, policies
+└── context/         # Token budgeting, prompt packing, memory injection
 ```
 
----
-
-If you want, I can also rewrite this TODO into a **GitHub Issues structure** (epics → stories) or a **Notion-style roadmap** with acceptance criteria per item.
+**Database at scale:**
+```
+db/
+├── models/          # Split when models.py > 500 lines
+│   ├── user.py
+│   ├── thread.py
+│   ├── message.py
+│   ├── run.py
+│   ├── memory.py
+│   ├── tool.py
+│   └── sandbox.py
+└── partitions/      # Table partitioning for messages, events
+```
