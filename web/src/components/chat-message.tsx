@@ -19,9 +19,11 @@ import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
 import { CopyButton } from '@/components/ui/copy-button'
 import { EventTimeline } from '@/components/event-timeline'
+import { ThinkingBubble } from '@/components/thinking-bubble'
+import { extractThinkingSummary } from '@/lib/thinking-utils'
 import { api } from '@/api/client'
 import { runStatusConfig, formatTime, formatFullTime, formatDuration } from '@/lib/run-utils'
-import { STALE_TIME_1M, REFETCH_INTERVAL_ACTIVE } from '@/lib/constants'
+import { STALE_TIME_5M, REFETCH_INTERVAL_ACTIVE } from '@/lib/constants'
 import type { Message, Run } from '@/types/api'
 
 interface ChatMessageProps {
@@ -62,15 +64,30 @@ export function ChatMessage({ message, run, isHighlighted = false, onCopyLink }:
   const isUser = message.role === 'user'
   const isAssistant = message.role === 'assistant'
 
-  // Fetch run details when expanded
+  // Eagerly fetch run details for all assistant messages with a run
+  // (needed to extract thinking traces shown above message content)
   const { data: runDetails, isLoading: runDetailsLoading } = useQuery({
     queryKey: ['run', run?.id, 'details'],
     queryFn: () => api.runs.details(run!.id),
-    enabled: showRunDetails && !!run?.id,
-    staleTime: STALE_TIME_1M,
+    enabled: !!run?.id,
+    staleTime: STALE_TIME_5M,
     refetchInterval:
       run?.status === 'running' || run?.status === 'queued' ? REFETCH_INTERVAL_ACTIVE : false,
   })
+
+  // Extract thinking traces from run events (sorted by index)
+  const thinkingEvents = (runDetails?.events ?? [])
+    .filter((e) => e.type === 'run.thinking')
+    .sort((a, b) => ((a.data?.index as number) ?? 0) - ((b.data?.index as number) ?? 0))
+
+  // Per-trace expanded state (keyed by event sequence number)
+  const [expandedTraces, setExpandedTraces] = useState<Set<number>>(new Set())
+  const toggleTrace = (seq: number) =>
+    setExpandedTraces((prev) => {
+      const next = new Set(prev)
+      next.has(seq) ? next.delete(seq) : next.add(seq)
+      return next
+    })
 
   // Cancel mutation
   const cancelMutation = useMutation({
@@ -163,6 +180,32 @@ export function ChatMessage({ message, run, isHighlighted = false, onCopyLink }:
               </Button>
             )}
           </div>
+
+          {/* Thinking traces — above the message bubble for reasoning model responses.
+              Only the summary is persisted to DB (full trace is ephemeral / SSE-only),
+              so no expandable trace panel here — just the summary chip. */}
+          {isAssistant && thinkingEvents.length > 0 && (
+            <div className="space-y-1">
+              {thinkingEvents.map((event) => {
+                // `summary` field from Path-B DB storage; fall back to extracting
+                // from `content` for any events persisted before this change.
+                const summary =
+                  (event.data?.summary as string) ||
+                  extractThinkingSummary((event.data?.content as string) ?? '')
+                const wordCount = event.data?.word_count as number | undefined
+                return (
+                  <ThinkingBubble
+                    key={event.seq}
+                    summary={summary}
+                    isDone={true}
+                    durationLabel={wordCount ? `~${wordCount} words` : null}
+                    expanded={expandedTraces.has(event.seq)}
+                    onToggle={() => toggleTrace(event.seq)}
+                  />
+                )
+              })}
+            </div>
+          )}
 
           {/* Message Bubble */}
           <div
