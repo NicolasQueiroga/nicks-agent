@@ -80,6 +80,13 @@ class Settings(BaseSettings):
     event_retention_days: int = Field(default=365)  # Keep events for 1 year
     run_soft_delete_grace_days: int = Field(default=30)  # Hard delete 30 days after soft delete
 
+    # Embedding (Phase 6 — semantic memory)
+    embedding_base_url: str | None = Field(default=None)  # e.g. http://localhost:8200/v1
+    embedding_model: str = Field(default="nomic-embed-text")  # Model name sent to the server
+    embedding_dimension: int = Field(default=768)  # Must match model output dimension
+    embedding_batch_size: int = Field(default=32)  # Batch size for bulk embedding
+    embedding_cache_ttl: int = Field(default=86400)  # Redis cache TTL for embeddings (24h)
+
     # Connection pools
     db_pool_size: int = Field(default=5)
     db_max_overflow: int = Field(default=10)
@@ -108,6 +115,12 @@ class Settings(BaseSettings):
     def has_openai(self) -> bool:
         """Check if OpenAI fallback is configured."""
         return self.openai_api_key is not None and len(self.openai_api_key) > 0
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def has_embedding_server(self) -> bool:
+        """Check if a dedicated embedding server is configured."""
+        return self.embedding_base_url is not None and len(self.embedding_base_url) > 0
 
 
 @lru_cache

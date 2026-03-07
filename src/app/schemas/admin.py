@@ -35,3 +35,21 @@ class DeadLetterClearResponse(BaseSchema):
     """Response after clearing all dead letters."""
 
     cleared: int
+
+
+class ReembedTriggerResponse(BaseSchema):
+    """Response after triggering a re-embed job."""
+
+    task_id: str | None = None
+    message: str
+
+
+class ReembedStatusResponse(BaseSchema):
+    """Status of the embedding pipeline."""
+
+    embedding_model: str
+    embedding_dimension: int
+    total_items: int
+    current_model_items: int
+    stale_items: int
+    unembedded_items: int

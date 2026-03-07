@@ -99,17 +99,88 @@ See `web/TODO.md` for frontend-specific items.
 
 ---
 
+## Phase 5.5 — Voice input (Speech-to-Text)
+
+**Independent of memory and tool logic — output is plain text that flows into the existing
+`POST /v1/messages` pipeline unchanged. Safe to implement any time.**
+
+**Transcription provider (mirrors LLM provider priority):**
+
+| Priority | Provider | Model | Notes |
+|----------|----------|-------|-------|
+| 1 | Local (`faster-whisper`) | `large-v3` | Runs on CPU (128GB RAM), or GPU if VRAM allows |
+| 2 | OpenAI API | `whisper-1` | Fallback — cost per minute |
+
+* [ ] `POST /v1/messages/voice` — accepts multipart audio (`webm`, `mp4`, `wav`, `m4a`)
+* [ ] Transcription service abstraction (`services/stt/`) mirroring LLM provider pattern (local → API fallback)
+* [ ] Local provider: `faster-whisper` with configurable model size (`STT_MODEL`, default `large-v3`)
+* [ ] OpenAI provider: `/v1/audio/transcriptions` fallback (`STT_FALLBACK_PROVIDER`)
+* [ ] Transcribed text injected into existing message pipeline — no downstream changes required
+* [ ] Store `audio_url` + `transcription` in `message.metadata_` for audit/replay
+* [ ] Language detection + optional language hint param (`?lang=pt` etc.)
+* [ ] Frontend: microphone button in Playground (hold-to-record or toggle)
+* [ ] Frontend: live audio waveform visualization during recording and playback (UX — shows the user their voice is being captured)
+
+---
+
 ## Phase 6 — Hierarchical memory with pgvector
 
 **Replace naive context loading with semantic retrieval.
 This is the real long-term memory layer — no lossy summarization.**
 
-### 6.1 Embedding pipeline (async, non-blocking)
+### 6.1 Embedding pipeline (async, non-blocking) ✅
 
-* [ ] Celery task: embed message on creation → store in `memory_items`
-* [ ] Configurable embedding model (local via Ollama or API: OpenAI, Cohere)
-* [ ] Cache embeddings by content hash in Redis (avoid re-embedding unchanged content)
-* [ ] Batch embedding support (bulk ingest, backfill)
+### 6.2 Qwen3 thinking trace — strip, surface, persist ✅
+
+**Goal:** Prevent `<think>...</think>` blocks from leaking into the chat, stream them
+as a separate live UI element, and persist a lightweight audit record.
+
+**What was built (on branch `feat/memory-embedding-pipeline`):**
+
+* [x] `_stream_with_thinking_filter()` async generator in `generator.py` — parses the raw
+      MLX token stream and routes tokens to three kinds: `content`, `thinking`, `thinking_done`
+* [x] Three new SSE event types emitted during a run:
+  * `run.thinking_token` — ephemeral, each raw `<think>` token streamed live (no DB seq increment)
+  * `run.thinking` — durable, full trace emitted once on `</think>` with `{content, index, word_count}`
+* [x] **Stackable traces** — `thinking_traces: list[str]` array supports N thinking blocks per run
+      (one per agentic loop iteration in Phase 7); each block gets a 0-based `index`
+* [x] **DB persistence — summary only (Path B):**
+      `_extract_thinking_summary()` extracts the first sentence (≤120 chars) before DB staging.
+      Full chain-of-thought is intentionally discarded — it can be 500–2000+ words (Qwen3 tends
+      to be very verbose), is barely human-readable, and is only useful during live streaming.
+      Stored `run_events` record: `{summary, index, word_count}` — no `content`.
+* [x] `web/src/lib/thinking-utils.ts` — `ThinkingTrace` type, `extractThinkingSummary()`,
+      `formatThinkingDuration()`
+* [x] `web/src/components/thinking-bubble.tsx` — shared collapsible chip (summary label +
+      optional expandable full trace; spinner while active)
+* [x] **Playground** (`playground.tsx`) — live stacked `ThinkingTrace[]` state; traces persist
+      above the response after completion (cleared only on next send); full trace expandable
+      during streaming (SSE `run.thinking` sends full `content`)
+* [x] **Chat message view** (`chat-message.tsx`) — eagerly fetches run details, renders
+      `ThinkingBubble` chips above the message bubble using the stored `summary`; no expand
+      (full trace not in DB); `~N words` label from persisted `word_count`
+
+**Design decisions to keep in mind for Phase 7:**
+
+* The SSE `run.thinking` event still carries the full `content` field — the playground gets
+  the full trace live. Only the DB staging drops it. If you ever want replay of full traces,
+  change `_extract_thinking_summary()` to store `content` instead.
+* When Phase 7 introduces the multi-iteration loop, each iteration produces one
+  `run.thinking` event. The `index` field sequences them correctly. The frontend already
+  handles N traces — no UI changes needed for the multi-iteration case.
+* `run.thinking_token` events are **not** persisted to DB (intentional — they're high-frequency
+  ephemeral tokens; only the closed `run.thinking` event is persisted). The DB fallback SSE
+  replay will show the thinking summary chip but won't re-stream individual tokens.
+* OpenAI fallback degrades gracefully — no `<think>` blocks, no thinking chips shown.
+
+* [x] Celery task: `embed_messages` — embeds messages after run completion, stores in `memory_items`
+* [x] `OpenAICompatibleEmbeddingProvider` — calls `/v1/embeddings` (works with MLX server, vLLM, any OpenAI-spec server)
+* [x] Separate `EMBEDDING_BASE_URL` config — decoupled from LLM server (different port)
+* [x] Cache embeddings by content hash in Redis (`EMBEDDING_CACHE_TTL=86400`)
+* [x] Batch embedding support (`EMBEDDING_BATCH_SIZE=32`)
+* [x] Safe re-embed job: `reembed_all` Celery task — batch-resumable, model-change-safe
+* [x] Admin endpoints: `POST /v1/admin/reembed`, `GET /v1/admin/reembed/status`
+* [x] Migration: `memory_items` — Vector(768), `user_id`, `embedding_model`, `content_hash`, `source_message_id`, HNSW index
 
 ### 6.2 Memory tiers (Letta/OpenClaw-inspired)
 
@@ -135,9 +206,23 @@ This is the real long-term memory layer — no lossy summarization.**
 ### 6.4 Ingestion endpoints
 
 * [ ] `POST /v1/ingest/text` — text + metadata → chunk → embed → store
-* [ ] `POST /v1/ingest/file` — file upload → extract text → chunk → embed
+* [ ] `POST /v1/ingest/file` — file upload → extract text → chunk → embed (plain text and simple docs only for now)
 * [ ] Idempotent ingestion (content hash dedup)
 * [ ] Chunking strategies: fixed-size, semantic, document-aware
+
+> **DLC — Multimodal file & image handling** *(deferred to post-Phase 8)*
+>
+> Full file ingestion (PDF, XLSX, DOCX, images) and image understanding require the sandbox
+> executor and tool system to be in place first — only then can we properly decide what runs
+> in-process, in a Celery task, or in an isolated sandbox. Designing this before Phase 8
+> would mean revisiting every decision.
+>
+> Planned architecture (to be detailed when sandbox is ready):
+> - **Images:** NSFW safety classifier (fast gate) → vision LLM (`qwen2.5-vl:7b` local or GPT-5 mini fallback, separate from text provider) → content-type detection → specialized tools (`pyzbar` for QR, Tesseract/Surya for OCR) → embed description + extracted text into `memory_items`
+> - **Documents (PDF/DOCX/XLSX):** Docling parser (state of the art, handles tables + layout) → size check → small: inject into context directly / large: chunk → embed → `memory_items`
+> - **File creation by the agent:** agent can produce files (reports, exports, code) inside the sandbox; output artifacts collected from `/output/artifacts/` and persisted to object storage — design deferred to Phase 8 (sandbox is the natural place for this)
+> - **Storage:** raw uploaded files go to MinIO/S3 (local MinIO container) — object storage interface needed before this can ship
+> - **Sandbox boundary:** heavy parsing (large PDFs, scanned docs with OCR) and safety classification run inside sandbox; lightweight extraction stays in-process
 
 ### 6.5 Memory tools (agent-callable)
 
@@ -152,6 +237,81 @@ This is the real long-term memory layer — no lossy summarization.**
 
 **The agent's hands. Typed, permissioned, auditable tool execution
 with an on-demand skill system inspired by OpenClaw.**
+
+### 7.0 Agentic generation loop (ReAct via function calling)
+
+**This is the core architectural change that makes the system an agent.**
+The single LLM call in `chat_runner.py` becomes an iterative loop using the
+OpenAI function calling protocol — natively supported by Qwen3 via MLX/vLLM and
+by the OpenAI fallback provider.
+
+**Model strategy — reasoning models only:**
+
+| Priority | Provider | Model | Reasoning | Function calling | Notes |
+|----------|----------|-------|-----------|-----------------|-------|
+| 1 | Local (MLX/vLLM) | `Qwen/Qwen3-4B` | ✅ Thinking mode | ✅ Native | Free, private, ~2GB VRAM (4-bit) |
+| 2 | OpenAI | `gpt-5-mini` | ✅ Native | ✅ Native | Fallback — cost per token |
+| 3 | Stub | — | ✅ Simulated | ✅ Simulated | Tests only |
+
+**Why reasoning models:**
+- Tool orchestration is a planning problem — the agent must decide which tools to call, in what order, and when to stop
+- Reasoning models handle multi-signal aggregation (combining noisy, heterogeneous inputs) significantly better than instruct-only models
+- The internal reasoning trace is a natural audit log for debugging incorrect tool decisions
+- Qwen3's thinking mode can be toggled per-request — enable for complex multi-tool runs, disable for simple one-shot replies (latency trade-off)
+
+**Handling the internal reasoning trace (Qwen3 `<think>` blocks):**
+- Internal chain-of-thought is **never** exposed directly to users
+- `<think>...</think>` content is stripped from the user-facing response stream
+- Optionally stored as `run_events` entry with type `run.thinking` (internal, admin-only visibility)
+- GPT-5 mini reasoning tokens are opaque by default — no special handling needed
+
+**The loop (`chat_runner.py`):**
+
+```python
+messages = build_context(thread)  # core memory + short-term + recalled memories
+for iteration in range(max_iterations):  # default: 10
+    response = await llm.chat_with_tools(messages, available_tools)
+    # strip <think>...</think> from user-facing content; optionally persist as internal event
+    if not response.tool_calls:
+        break  # final answer — stream visible tokens to user via SSE
+    for tool_call in response.tool_calls:
+        emit_event("tool.started", tool_call)
+        result = await tool_registry.execute(tool_call)
+        emit_event("tool.finished", result)
+        messages.append(tool_result_message(tool_call, result))
+# iteration limit hit → emit run.iteration_limit, return best available partial response
+```
+
+**Reasoning output design:**
+- The model reasons internally; the user sees: streamed final answer + short rationale (1–3 sentences)
+- Each tool call + result pair is persisted to `tool_runs` and emitted to the SSE stream — this is the auditable trace
+- Deterministic rules (threshold checks, schema validation) live in code, not in the LLM
+- `dangerous` tier tools pause the loop and emit `tool.approval_required` — client must confirm before execution resumes
+
+**SSE event sequence for a multi-tool run:**
+
+```
+run.started
+run.thinking        {\"summary\": \"...\", \"index\": N, \"word_count\": N} (internal; full trace ephemeral/SSE-only)
+tool.started        {"name": "read_soil_humidity", "args": {...}}
+tool.finished       {"result": {"value": 18, "unit": "%"}, "duration_ms": 42}
+tool.started        {"name": "get_forecast", "args": {...}}
+tool.finished       {"result": {...}, "duration_ms": 310}
+assistant.token     (final answer streamed, thinking stripped)
+assistant.completed
+run.completed
+```
+
+**LLM provider changes required:**
+
+* [ ] Add `chat_with_tools(messages, tools) → ToolCallResponse | TextResponse` to `LLMProvider` ABC
+* [ ] Implement in `LocalLLMProvider`: Ollama `/api/chat` with `tools` param + `think` toggle (env: `LOCAL_LLM_THINKING=true`)
+* [ ] Implement in `OpenAIProvider`: standard function calling (already supported)
+* [ ] Implement in `StubProvider`: simulate tool calls for testing
+* [x] Strip `<think>...</think>` blocks from streamed output; persist summary as `run.thinking` event (see Phase 6.2 ✅)
+* [ ] `LOCAL_LLM_THINKING` env var (default: `true`) — toggles Qwen3 thinking mode per-request; disable for simple conversational turns to reduce latency, enable for complex multi-tool chains where reasoning depth matters
+* [ ] `AGENT_MAX_ITERATIONS` env var (default: `10`) — guard against infinite loops
+* [ ] On limit reached: emit `run.iteration_limit` event, return best available partial response
 
 ### 7.1 Tool registry
 

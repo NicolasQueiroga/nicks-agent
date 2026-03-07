@@ -73,7 +73,7 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: nicks-api-worker
-    command: celery -A app.worker.celery_app worker --loglevel=info -Q default,generation
+    command: celery -A app.worker.celery_app worker --loglevel=info -Q default,generation,embedding
     environment:
       - ENV=development
       - LOG_LEVEL=INFO
