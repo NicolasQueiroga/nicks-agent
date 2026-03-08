@@ -89,11 +89,9 @@ async def test_invalidate_all_embedding_cache(mock_redis):
 @pytest.mark.asyncio
 async def test_enqueue_embed_messages_celery(monkeypatch):
     """Test enqueue_embed_messages uses Celery when configured."""
-    monkeypatch.setenv("USE_CELERY", "true")
+    import app.worker.tasks as tasks_mod
 
-    from app.core.config import get_settings
-
-    get_settings.cache_clear()
+    monkeypatch.setattr(tasks_mod.settings, "use_celery", True)
 
     mock_task = MagicMock()
     mock_task.id = "test-task-id"

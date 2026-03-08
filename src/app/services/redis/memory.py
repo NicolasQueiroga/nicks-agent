@@ -103,26 +103,27 @@ async def get_or_load_messages(
         logger.debug("memory_cache_hit", thread_id=thread_id, count=len(messages))
         return messages
 
-    # Fallback to Postgres (include all messages, including partial)
+    # Fallback to Postgres — only load columns needed for LLM prompt (avoids
+    # transferring metadata_ and other large fields over the wire)
     logger.debug("memory_cache_miss", thread_id=thread_id)
     result = await db.execute(
-        select(Message)
+        select(Message.id, Message.role, Message.content, Message.created_at)
         .where(Message.thread_id == thread_id)
         .order_by(Message.created_at.desc())
         .limit(count)
     )
-    db_messages = result.scalars().all()
+    rows = result.all()
 
     # Convert to dicts and reverse to get chronological order
-    messages = []
-    for msg in reversed(db_messages):
-        msg_dict = {
-            "id": msg.id,
-            "role": msg.role,
-            "content": msg.content,
-            "created_at": msg.created_at.isoformat() if msg.created_at else None,
+    messages = [
+        {
+            "id": row.id,
+            "role": row.role,
+            "content": row.content,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
         }
-        messages.append(msg_dict)
+        for row in reversed(rows)
+    ]
 
     # Warm the cache if we got messages from DB
     if messages:

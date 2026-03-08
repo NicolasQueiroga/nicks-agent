@@ -109,7 +109,7 @@ export function PlaygroundPage() {
     },
   })
 
-  const getApiKey = () => localStorage.getItem('apiKey') || import.meta.env.VITE_API_KEY || ''
+  const getApiKey = () => import.meta.env.VITE_API_KEY || localStorage.getItem('apiKey') || ''
 
   // Send message and handle streaming
   const sendMessage = async () => {
@@ -194,29 +194,30 @@ export function PlaygroundPage() {
 
       let fullContent = ''
 
-      // Listen for thinking tokens (live, ephemeral — stream into current trace)
-      eventSource.addEventListener('run.thinking_token', (event) => {
+      // Listen for thinking step summaries (sentence-level, not per-token)
+      eventSource.addEventListener('run.thinking_step', (event) => {
         try {
-          const { token } = JSON.parse(event.data)
+          const { summary } = JSON.parse(event.data) as { summary: string }
           setThinkingTraces((prev) => {
             const last = prev[prev.length - 1]
             if (!last || last.done) {
-              // Start a new trace slot
+              // Start a new trace slot on first step
               return [
                 ...prev,
                 {
                   index: prev.length,
-                  content: token,
+                  content: summary,
                   done: false,
-                  expanded: true, // auto-expand active trace
+                  expanded: false,
                   startTime: Date.now(),
                 },
               ]
             }
-            return [...prev.slice(0, -1), { ...last, content: last.content + token }]
+            // Update the current trace's display text with the latest step
+            return [...prev.slice(0, -1), { ...last, content: summary }]
           })
         } catch (err) {
-          console.error('Error parsing thinking_token event:', err)
+          console.error('Error parsing thinking_step event:', err)
         }
       })
 
@@ -229,16 +230,18 @@ export function PlaygroundPage() {
             if (updated[index]) {
               updated[index] = {
                 ...updated[index],
-                content,
+                content: updated[index].content, // Keep the last step summary as display text
+                trace: content, // Full trace available on expand
                 done: true,
                 expanded: false,
                 endTime: Date.now(),
               }
             } else {
-              // Safety: run.thinking arrived without prior thinking_token events
+              // Safety: run.thinking arrived without prior thinking_step events
               updated[index] = {
                 index,
-                content,
+                content: extractThinkingSummary(content),
+                trace: content,
                 done: true,
                 expanded: false,
                 startTime: Date.now(),
@@ -521,8 +524,8 @@ export function PlaygroundPage() {
                     {thinkingTraces.map((trace) => (
                       <ThinkingBubble
                         key={trace.index}
-                        summary={extractThinkingSummary(trace.content)}
-                        trace={trace.content}
+                        summary={trace.done ? extractThinkingSummary(trace.trace ?? trace.content) : trace.content}
+                        trace={trace.trace}
                         isDone={trace.done}
                         durationLabel={formatThinkingDuration(trace.startTime, trace.endTime)}
                         expanded={trace.expanded}

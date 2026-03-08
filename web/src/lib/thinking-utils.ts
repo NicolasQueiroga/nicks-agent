@@ -13,13 +13,15 @@
 export interface ThinkingTrace {
   /** 0-based index matching the `run.thinking` event `index` field */
   index: number
-  /** Raw thinking content */
+  /** Display text — latest step summary while streaming, first summary when done */
   content: string
+  /** Full raw thinking trace (available after `run.thinking` arrives, shown on expand) */
+  trace?: string
   /** True once </think> has been received (or run.thinking event arrives) */
   done: boolean
   /** Whether the full trace is expanded in the UI */
   expanded: boolean
-  /** Timestamp when first token of this trace arrived (for duration display) */
+  /** Timestamp when first thinking_step of this trace arrived (for duration display) */
   startTime: number
   /** Timestamp when trace completed (undefined while still streaming) */
   endTime?: number

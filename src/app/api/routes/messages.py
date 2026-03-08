@@ -1,5 +1,7 @@
 """Message endpoints with generation trigger."""
 
+from uuid import uuid7
+
 from fastapi import APIRouter, Header, HTTPException, Request
 from sqlalchemy import select
 
@@ -174,16 +176,17 @@ async def _create_message_internal(
         content=request.content,
     )
     db.add(message)
-    await db.flush()
+    await db.flush()  # need message.id for run metadata
 
-    # Create run record
+    # Create run record — set id explicitly to avoid a second flush()
+    # (SQLAlchemy column defaults fire on flush, but we need run.id for the lock)
     run = Run(
+        id=str(uuid7()),
         thread_id=thread_id,
         status="queued",
         metadata_={"trigger_message_id": message.id},
     )
     db.add(run)
-    await db.flush()
 
     # Try to acquire run lock
     lock_acquired = await acquire_run_lock(thread_id, run.id)
@@ -218,7 +221,8 @@ async def _create_message_internal(
                 detail="Failed to acquire run lock - please retry",
             )
 
-    # Commit the message and run
+    # Commit both. Refresh run to hydrate server-set fields (created_at).
+    # Message was flushed earlier so its attributes survive in the identity map.
     await db.commit()
     await db.refresh(run)
 

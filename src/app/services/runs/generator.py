@@ -17,7 +17,7 @@ from app.db.models import Message, Run, RunEvent
 from app.db.session import get_db_context
 from app.services.llm.selector import stream_with_fallback
 from app.services.redis.cache import compute_prompt_hash, get_cached_response, set_cached_response
-from app.services.redis.events import emit_event
+from app.services.redis.events import emit_event, emit_events_batch
 from app.services.redis.memory import get_or_load_messages, sync_message_to_memory
 from app.services.runs.lock import (
     clear_cancellation,
@@ -52,6 +52,26 @@ def _extract_thinking_summary(trace: str) -> str:
     match = re.search(r"^[^.!?]+[.!?]", first_line)
     summary = match.group(0).strip() if match else first_line.strip()
     return summary[:120]
+
+
+def _extract_latest_sentence(buf: str) -> str:
+    """Extract the latest complete sentence from a thinking buffer.
+
+    Used to emit ``run.thinking_step`` events — human-readable sub-task
+    descriptions instead of raw per-token CoT.  Returns the last sentence
+    ending with ``.``, ``!`` or ``?``, trimmed to ≤120 chars.
+
+    Returns an empty string if no complete sentence is found yet.
+    """
+    # Find all sentence boundaries in the buffer
+    matches = list(re.finditer(r"[^.!?]*[.!?]", buf))
+    if not matches:
+        return ""
+    last = matches[-1].group(0).strip()
+    # Skip very short fragments like "Ok." or "Yes."
+    if len(last) < 10 and len(matches) > 1:
+        last = matches[-2].group(0).strip()
+    return last[:120]
 
 
 async def _stream_with_thinking_filter(
@@ -200,25 +220,25 @@ async def run_generation(
 
     try:
         async with get_db_context() as db:
-            # Check if already completed (idempotency)
-            result = await db.execute(select(Run.status, Run.metadata_).where(Run.id == run_id))
+            # Single query: run status + metadata + thread user_id (saves 1 DB round trip)
+            from app.db.models import Thread
+
+            result = await db.execute(
+                select(Run.status, Run.metadata_, Thread.user_id)
+                .join(Thread, Thread.id == Run.thread_id)
+                .where(Run.id == run_id)
+            )
             row = result.one_or_none()
             if row is None:
                 logger.error("run_not_found", run_id=run_id)
                 return
-            current_status, run_metadata = row
+            current_status, run_metadata, user_id = row
             if current_status in ("completed", "failed", "cancelled"):
                 logger.info("run_already_finished", run_id=run_id, status=current_status)
                 return
 
             # Extract trigger info from run metadata (set by POST /v1/messages)
             trigger_message_id = (run_metadata or {}).get("trigger_message_id")
-
-            # Resolve user_id from thread
-            from app.db.models import Thread
-
-            thread_result = await db.execute(select(Thread.user_id).where(Thread.id == thread_id))
-            user_id: str | None = thread_result.scalar()
 
             # Check if cancellation was requested before we started
             if await is_cancellation_requested(run_id):
@@ -242,7 +262,7 @@ async def run_generation(
             await _update_run_status(db, run_id, "running", started=True)
             generation_start = time.monotonic()
 
-            # --- Emit run.created (persisted) ---
+            # --- Emit run.created + run.started in single pipeline ---
             seq += 1
             created_data = {
                 "run_id": run_id,
@@ -250,11 +270,12 @@ async def run_generation(
                 "user_id": user_id,
                 "trigger_message_id": trigger_message_id,
             }
-            await emit_event(run_id, "run.created", created_data, seq)
-
-            # --- Emit run.started (persisted) ---
+            started_data = {"run_id": run_id}
             seq += 1
-            await emit_event(run_id, "run.started", {"run_id": run_id}, seq)
+            await emit_events_batch(run_id, [
+                ("run.created", created_data, seq - 1),
+                ("run.started", started_data, seq),
+            ])
 
             # Get conversation history from Redis (with Postgres fallback)
             messages = await get_or_load_messages(thread_id, db)
@@ -280,21 +301,22 @@ async def run_generation(
             ] = []  # one entry per <think>…</think> block; empty for non-reasoning models
 
             if cached_response:
-                # --- Cache hit (persisted) ---
+                # --- Cache hit + message.created in single pipeline ---
                 logger.info("cache_hit", run_id=run_id, prompt_hash=prompt_hash)
                 seq += 1
                 cache_hit_data = {"prompt_hash": prompt_hash, "provider": "cache"}
-                await emit_event(run_id, "llm.cache_hit", cache_hit_data, seq)
-
-                # --- message.created (persisted) ---
                 seq += 1
                 msg_created_data = {"role": "assistant", "provider": "cache", "model": "cache"}
-                await emit_event(run_id, "message.created", msg_created_data, seq)
+                await emit_events_batch(run_id, [
+                    ("llm.cache_hit", cache_hit_data, seq - 1),
+                    ("message.created", msg_created_data, seq),
+                ])
 
-                # Stream cached response as tokens (for consistent client behavior)
+                # Stream cached response as tokens (for consistent client behavior).
+                # Minimal 1ms yield (was 10ms — 100-word response took 1s of fake delay).
                 words = cached_response.split(" ")
                 for i, word in enumerate(words):
-                    if await is_cancellation_requested(run_id):
+                    if i % 10 == 0 and await is_cancellation_requested(run_id):
                         logger.info("run_cancelled_during_cache_stream", run_id=run_id)
                         raise CancellationError("Run cancelled by user")
 
@@ -302,12 +324,12 @@ async def run_generation(
                     seq += 1
                     await emit_event(run_id, "assistant.token", {"token": token}, seq)
                     assistant_content += token
-                    await asyncio.sleep(0.01)
+                    await asyncio.sleep(0.001)
             else:
                 # No cache - stream from LLM
                 token_stream, provider_name, model_name = await stream_with_fallback(llm_messages)
 
-                # --- llm.request (persisted) ---
+                # --- llm.request + message.created in single pipeline ---
                 seq += 1
                 llm_request_data = {
                     "provider": provider_name,
@@ -315,20 +337,26 @@ async def run_generation(
                     "message_count": len(llm_messages),
                     "prompt_hash": prompt_hash,
                 }
-                await emit_event(run_id, "llm.request", llm_request_data, seq)
-
-                # --- message.created (persisted) ---
                 seq += 1
                 msg_created_data = {
                     "role": "assistant",
                     "provider": provider_name,
                     "model": model_name,
                 }
-                await emit_event(run_id, "message.created", msg_created_data, seq)
+                await emit_events_batch(run_id, [
+                    ("llm.request", llm_request_data, seq - 1),
+                    ("message.created", msg_created_data, seq),
+                ])
 
                 # Stream tokens with cancellation check and thinking filter
                 try:
                     token_count = 0
+                    thinking_step_buf = ""
+                    last_emitted_step = ""
+                    last_step_time: float | None = None
+                    thinking_step_count = 0
+                    _STEP_INTERVAL = 2.0  # seconds between thinking step emissions
+                    _MAX_STEPS = 5  # cap total steps per thinking block
 
                     async for kind, payload in _stream_with_thinking_filter(token_stream):
                         token_count += 1
@@ -342,12 +370,38 @@ async def run_generation(
                             assistant_content += payload
 
                         elif kind == "thinking":
-                            # Ephemeral: stream live to SSE clients but don't consume seq
-                            # (thinking tokens are not persisted individually to DB)
-                            await emit_event(run_id, "run.thinking_token", {"token": payload}, seq)
+                            # Buffer tokens and emit sentence-level step summaries
+                            # instead of per-token events (~95% fewer Redis writes).
+                            # Throttled to at most one step every _STEP_INTERVAL seconds
+                            # so a typical 5-10s thinking block produces ~3-5 updates.
+                            thinking_step_buf += payload
+                            now = time.monotonic()
+                            # Emit first step immediately, then throttle.
+                            # Hard cap at _MAX_STEPS per block (~3-5 total).
+                            if thinking_step_count < _MAX_STEPS and (
+                                last_step_time is None or now - last_step_time >= _STEP_INTERVAL
+                            ):
+                                step = _extract_latest_sentence(thinking_step_buf)
+                                if step and step != last_emitted_step:
+                                    await emit_event(
+                                        run_id, "run.thinking_step", {"summary": step}, seq
+                                    )
+                                    last_emitted_step = step
+                                    last_step_time = now
+                                    thinking_step_count += 1
 
                         elif kind == "thinking_done":
+                            # Emit one final step if the last sentence wasn't emitted yet
+                            step = _extract_latest_sentence(thinking_step_buf)
+                            if step and step != last_emitted_step:
+                                await emit_event(
+                                    run_id, "run.thinking_step", {"summary": step}, seq
+                                )
                             # Durable: full trace emitted once on </think>
+                            thinking_step_buf = ""
+                            last_emitted_step = ""
+                            last_step_time = None
+                            thinking_step_count = 0
                             thinking_traces.append(payload)
                             seq += 1
                             await emit_event(
@@ -407,44 +461,48 @@ async def run_generation(
                 int((time.monotonic() - generation_start) * 1000) if generation_start else None
             )
 
-            # --- Persist all meaningful events to DB ---
-            await _stage_event_to_db(db, run_id, 1, "run.created", created_data)
-            await _stage_event_to_db(db, run_id, 2, "run.started", {"run_id": run_id})
+            # --- Persist all meaningful events to DB (batched add_all) ---
+            db_events: list[RunEvent] = [
+                RunEvent(run_id=run_id, seq=1, type="run.created", data=created_data),
+                RunEvent(run_id=run_id, seq=2, type="run.started", data=started_data),
+                RunEvent(
+                    run_id=run_id,
+                    seq=3,
+                    type="llm.cache_hit" if cached_response else "llm.request",
+                    data=cache_hit_data if cached_response else llm_request_data,
+                ),
+            ]
 
-            if cached_response:
-                await _stage_event_to_db(db, run_id, 3, "llm.cache_hit", cache_hit_data)
-            else:
-                await _stage_event_to_db(db, run_id, 3, "llm.request", llm_request_data)
-
-            # Persist thinking traces — summary only, full content is ephemeral (SSE only)
+            # Persist thinking traces — summary only, full content is ephemeral (SSE only).
             # Design decision: the raw chain-of-thought can be 500–2000+ words; only the
             # first-sentence summary is useful for the UI chip and admin audit trail.
             for i, trace in enumerate(thinking_traces):
-                await _stage_event_to_db(
-                    db,
-                    run_id,
-                    4 + i,
-                    "run.thinking",
-                    {
+                db_events.append(RunEvent(
+                    run_id=run_id,
+                    seq=4 + i,
+                    type="run.thinking",
+                    data={
                         "summary": _extract_thinking_summary(trace),
                         "index": i,
                         "word_count": len(trace.split()),
                     },
-                )
+                ))
 
-            await _stage_event_to_db(db, run_id, seq, "message.created", msg_created_data)
-            await _stage_event_to_db(
-                db,
-                run_id,
-                seq,
-                "assistant.completed",
-                {
-                    "message_id": assistant_message.id,
-                    "content_length": len(assistant_content),
-                    "provider": provider_name,
-                    "model": model_name,
-                },
-            )
+            db_events.extend([
+                RunEvent(run_id=run_id, seq=seq, type="message.created", data=msg_created_data),
+                RunEvent(
+                    run_id=run_id,
+                    seq=seq,
+                    type="assistant.completed",
+                    data={
+                        "message_id": assistant_message.id,
+                        "content_length": len(assistant_content),
+                        "provider": provider_name,
+                        "model": model_name,
+                    },
+                ),
+            ])
+            db.add_all(db_events)
 
             completed_data = {
                 "run_id": run_id,
