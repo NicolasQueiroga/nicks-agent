@@ -139,8 +139,8 @@ as a separate live UI element, and persist a lightweight audit record.
 
 * [x] `_stream_with_thinking_filter()` async generator in `generator.py` — parses the raw
       MLX token stream and routes tokens to three kinds: `content`, `thinking`, `thinking_done`
-* [x] Three new SSE event types emitted during a run:
-  * `run.thinking_token` — ephemeral, each raw `<think>` token streamed live (no DB seq increment)
+* [x] Three SSE event types emitted during a run:
+  * `run.thinking_step` — ephemeral sentence-level summaries (throttled: 2s interval, 5-step cap per block; ~95% fewer Redis writes vs per-token)
   * `run.thinking` — durable, full trace emitted once on `</think>` with `{content, index, word_count}`
 * [x] **Stackable traces** — `thinking_traces: list[str]` array supports N thinking blocks per run
       (one per agentic loop iteration in Phase 7); each block gets a 0-based `index`
@@ -168,9 +168,9 @@ as a separate live UI element, and persist a lightweight audit record.
 * When Phase 7 introduces the multi-iteration loop, each iteration produces one
   `run.thinking` event. The `index` field sequences them correctly. The frontend already
   handles N traces — no UI changes needed for the multi-iteration case.
-* `run.thinking_token` events are **not** persisted to DB (intentional — they're high-frequency
-  ephemeral tokens; only the closed `run.thinking` event is persisted). The DB fallback SSE
-  replay will show the thinking summary chip but won't re-stream individual tokens.
+* `run.thinking_step` events are **not** persisted to DB (intentional — they're ephemeral
+  sentence-level summaries; only the closed `run.thinking` event is persisted). The DB fallback SSE
+  replay will show the thinking summary chip but won't re-stream individual steps.
 * OpenAI fallback degrades gracefully — no `<think>` blocks, no thinking chips shown.
 
 * [x] Celery task: `embed_messages` — embeds messages after run completion, stores in `memory_items`
@@ -182,7 +182,20 @@ as a separate live UI element, and persist a lightweight audit record.
 * [x] Admin endpoints: `POST /v1/admin/reembed`, `GET /v1/admin/reembed/status`
 * [x] Migration: `memory_items` — Vector(768), `user_id`, `embedding_model`, `content_hash`, `source_message_id`, HNSW index
 
-### 6.2 Memory tiers (Letta/OpenClaw-inspired)
+### 6.2.1 Critical path performance ✅
+
+**Optimized the path from `POST /v1/messages` to first visible token:**
+
+* [x] Collapsed API handler DB round trips: removed second `flush()` for run (set `run.id` via `uuid7()` explicitly)
+* [x] Merged run + thread DB queries into single JOIN in generator (1 fewer round trip)
+* [x] Pipelined pre-token Redis events via `emit_events_batch()` — `run.created + run.started` and `llm.request + message.created` sent in single pipeline (2 fewer Redis round trips before first token)
+* [x] Reduced cache-hit streaming delay: `asyncio.sleep(0.01)` → `0.001` (100-word cached response: 100ms vs 1s)
+* [x] Reduced cancellation check frequency: every 10 words instead of every word
+* [x] Batched DB event inserts: `db.add_all()` instead of 6-8 individual `_stage_event_to_db()` calls
+* [x] Column-level SELECT in `get_or_load_messages` DB fallback (skip `metadata_` and other unused fields)
+* [x] Suppressed per-token debug logs in `emit_event` (too noisy at scale)
+
+### 6.3 Memory tiers (Letta/OpenClaw-inspired)
 
 | Tier | Description | Storage | Injection |
 |------|-------------|---------|-----------|
