@@ -87,6 +87,19 @@ class Settings(BaseSettings):
     embedding_batch_size: int = Field(default=32)  # Batch size for bulk embedding
     embedding_cache_ttl: int = Field(default=86400)  # Redis cache TTL for embeddings (24h)
 
+    # Core memory (Phase 6 — always-in-context facts)
+    core_memory_cache_ttl: int = Field(default=3600)  # Redis cache TTL (1 hour)
+    core_memory_max_entries: int = Field(default=50)  # Max entries per user
+    core_memory_max_value_length: int = Field(default=5000)  # Max chars per value
+
+    # Semantic recall (Phase 6.3 — pgvector retrieval)
+    memory_recall_enabled: bool = Field(default=True)  # Kill switch for retrieval
+    memory_recall_k: int = Field(default=5)  # Top-k memories to retrieve per query
+    memory_recall_threshold: float = Field(default=0.5)  # Max cosine distance (lower = stricter)
+
+    # Agent loop (Phase 7 preview — memory tools)
+    agent_max_iterations: int = Field(default=10)  # Max tool-call iterations per run
+
     # Connection pools
     db_pool_size: int = Field(default=5)
     db_max_overflow: int = Field(default=10)

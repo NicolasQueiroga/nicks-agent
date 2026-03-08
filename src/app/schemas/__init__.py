@@ -18,6 +18,12 @@ from app.schemas.common import (
     LLMHealthResponse,
     SSEEvent,
 )
+from app.schemas.core_memory import (
+    CoreMemoryEntry,
+    CoreMemoryListResponse,
+    DeleteCoreMemoryResponse,
+    UpsertCoreMemoryRequest,
+)
 from app.schemas.message import (
     CreateMessageRequest,
     CreateMessageResponse,
@@ -49,6 +55,8 @@ RunRetryResponse.model_rebuild()
 
 __all__ = [
     "BaseSchema",
+    "CoreMemoryEntry",
+    "CoreMemoryListResponse",
     "CreateMessageRequest",
     "CreateMessageResponse",
     "CreateThreadRequest",
@@ -56,6 +64,7 @@ __all__ = [
     "DeadLetterAckResponse",
     "DeadLetterClearResponse",
     "DeadLetterListResponse",
+    "DeleteCoreMemoryResponse",
     "ReembedStatusResponse",
     "ReembedTriggerResponse",
     "ErrorResponse",
@@ -71,6 +80,7 @@ __all__ = [
     "RunStatsResponse",
     "SSEEvent",
     "ThreadResponse",
+    "UpsertCoreMemoryRequest",
     "UserResponse",
     "UserWithKeyResponse",
 ]

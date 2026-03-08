@@ -9,9 +9,30 @@ import httpx
 from app.core.config import get_settings
 from app.core.json import json_loads
 from app.core.logging import get_logger
-from app.services.llm.base import LLMProvider, LocalModelUnavailable
+from app.services.llm.base import ChatResponse, LLMProvider, LocalModelUnavailable, ToolCall
 
 logger = get_logger(__name__)
+
+
+def _parse_chat_response(data: dict[str, Any]) -> ChatResponse:
+    """Parse an OpenAI-compatible /chat/completions response into ChatResponse."""
+    choice = data.get("choices", [{}])[0]
+    message = choice.get("message", {})
+
+    content = message.get("content")
+    tool_calls: list[ToolCall] = []
+
+    for tc in message.get("tool_calls", []):
+        func = tc.get("function", {})
+        tool_calls.append(
+            ToolCall(
+                id=tc.get("id", ""),
+                name=func.get("name", ""),
+                arguments=func.get("arguments", "{}"),
+            )
+        )
+
+    return ChatResponse(content=content, tool_calls=tool_calls)
 
 
 class LocalOpenAICompatibleProvider(LLMProvider):
@@ -121,6 +142,43 @@ class LocalOpenAICompatibleProvider(LLMProvider):
         except httpx.HTTPError as e:
             raise LocalModelUnavailable(f"HTTP error: {e}", cause=e)
 
+    async def chat_complete(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+    ) -> ChatResponse:
+        """Non-streaming chat completion with optional tool calling."""
+        client = await self._get_client()
+
+        payload: dict[str, Any] = {
+            "model": self._model,
+            "messages": messages,
+            "stream": False,
+        }
+        if tools:
+            payload["tools"] = tools
+
+        try:
+            response = await client.post(
+                "/chat/completions",
+                json=payload,
+                headers={"Content-Type": "application/json"},
+            )
+            if response.status_code != 200:
+                raise LocalModelUnavailable(
+                    f"Local model returned {response.status_code}: {response.text}"
+                )
+
+            data = json_loads(response.content)
+            return _parse_chat_response(data)
+
+        except httpx.ConnectError as e:
+            raise LocalModelUnavailable(f"Cannot connect to {self._base_url}", cause=e)
+        except httpx.TimeoutException as e:
+            raise LocalModelUnavailable(f"Timeout connecting to {self._base_url}", cause=e)
+        except httpx.HTTPError as e:
+            raise LocalModelUnavailable(f"HTTP error: {e}", cause=e)
+
 
 class OpenAIProvider(LLMProvider):
     """
@@ -205,6 +263,29 @@ class OpenAIProvider(LLMProvider):
                             yield content
                     except Exception:
                         continue
+
+    async def chat_complete(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+    ) -> ChatResponse:
+        """Non-streaming chat completion with optional tool calling."""
+        client = await self._get_client()
+
+        payload: dict[str, Any] = {
+            "model": self._model,
+            "messages": messages,
+            "stream": False,
+        }
+        if tools:
+            payload["tools"] = tools
+
+        response = await client.post("/chat/completions", json=payload)
+        if response.status_code != 200:
+            raise Exception(f"OpenAI API error {response.status_code}: {response.text}")
+
+        data = json_loads(response.content)
+        return _parse_chat_response(data)
 
 
 class StubProvider(LLMProvider):
