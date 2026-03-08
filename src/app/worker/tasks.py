@@ -360,47 +360,65 @@ def enqueue_embed_messages(
         )
 
         async def _embed_async() -> None:
-            provider = get_embedding_provider()
-            async with get_db_context() as db:
-                result = await db.execute(select(Message).where(Message.id.in_(message_ids)))
-                messages = result.scalars().all()
+            try:
+                provider = get_embedding_provider()
+                async with get_db_context() as db:
+                    result = await db.execute(select(Message).where(Message.id.in_(message_ids)))
+                    messages = result.scalars().all()
 
-                for msg in messages:
-                    if not msg.content or not msg.content.strip():
-                        continue
+                    embedded = 0
+                    for msg in messages:
+                        if not msg.content or not msg.content.strip():
+                            continue
 
-                    content_hash = compute_content_hash(msg.content)
+                        content_hash = compute_content_hash(msg.content)
 
-                    existing = await db.execute(
-                        select(MemoryItem.id).where(
-                            MemoryItem.content_hash == content_hash,
-                            MemoryItem.user_id == user_id,
+                        existing = await db.execute(
+                            select(MemoryItem.id).where(
+                                MemoryItem.content_hash == content_hash,
+                                MemoryItem.user_id == user_id,
+                            )
                         )
-                    )
-                    if existing.scalar_one_or_none():
-                        continue
+                        if existing.scalar_one_or_none():
+                            continue
 
-                    cached = await get_cached_embedding(content_hash)
-                    if cached:
-                        embedding = cached
-                    else:
-                        embedding = await provider.embed_single(msg.content)
-                        await set_cached_embedding(content_hash, embedding)
+                        cached = await get_cached_embedding(content_hash)
+                        if cached:
+                            embedding = cached
+                        else:
+                            embedding = await provider.embed_single(msg.content)
+                            await set_cached_embedding(content_hash, embedding)
 
-                    memory_item = MemoryItem(
+                        memory_item = MemoryItem(
+                            user_id=user_id,
+                            thread_id=msg.thread_id,
+                            source_message_id=msg.id,
+                            type="message",
+                            text=msg.content,
+                            embedding=embedding,
+                            embedding_model=provider.model,
+                            content_hash=content_hash,
+                            metadata_={"role": msg.role, "message_id": msg.id},
+                        )
+                        db.add(memory_item)
+                        embedded += 1
+
+                    if embedded > 0:
+                        await db.commit()
+
+                    logger.info(
+                        "embed_asyncio_task_completed",
+                        message_count=len(message_ids),
+                        embedded=embedded,
                         user_id=user_id,
-                        thread_id=msg.thread_id,
-                        source_message_id=msg.id,
-                        type="message",
-                        text=msg.content,
-                        embedding=embedding,
-                        embedding_model=provider.model,
-                        content_hash=content_hash,
-                        metadata_={"role": msg.role, "message_id": msg.id},
                     )
-                    db.add(memory_item)
-
-                await db.commit()
+            except Exception as e:
+                logger.error(
+                    "embed_asyncio_task_failed",
+                    message_ids=message_ids,
+                    user_id=user_id,
+                    error=str(e),
+                )
 
         try:
             loop = asyncio.get_running_loop()

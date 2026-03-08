@@ -1,6 +1,7 @@
 """Embedding provider implementations."""
 
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -31,7 +32,10 @@ class OpenAICompatibleEmbeddingProvider(EmbeddingProvider):
     ):
         _settings = get_settings()
         raw_url = base_url or _settings.embedding_base_url or ""
-        self._base_url = raw_url.rstrip("/")
+        self._base_url = raw_url.rstrip("/")  # e.g. "http://localhost:8200/v1"
+        # Host root for non-versioned endpoints like /health
+        parsed = urlparse(self._base_url)
+        self._host_url = f"{parsed.scheme}://{parsed.netloc}"
         self._model = model or _settings.embedding_model
         self._dimension = dimension or _settings.embedding_dimension
         self._client: httpx.AsyncClient | None = None
@@ -50,8 +54,10 @@ class OpenAICompatibleEmbeddingProvider(EmbeddingProvider):
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
+            # No base_url — httpx path-merging with a versioned base_url like
+            # "http://host/v1" produces double-prefix bugs (/v1v1/embeddings).
+            # Use explicit full URLs in every request instead.
             self._client = httpx.AsyncClient(
-                base_url=self._base_url,
                 timeout=httpx.Timeout(60.0, connect=10.0),
                 limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
             )
@@ -66,7 +72,7 @@ class OpenAICompatibleEmbeddingProvider(EmbeddingProvider):
         """Check if the embedding server is reachable via GET /health."""
         try:
             client = await self._get_client()
-            response = await client.get("/health", timeout=5.0)
+            response = await client.get(f"{self._host_url}/health", timeout=5.0)
             return response.status_code == 200
         except Exception:
             return False
@@ -90,7 +96,7 @@ class OpenAICompatibleEmbeddingProvider(EmbeddingProvider):
 
         try:
             response = await client.post(
-                "/v1/embeddings",
+                f"{self._base_url}/embeddings",
                 json=payload,
                 headers={"Content-Type": "application/json"},
             )
