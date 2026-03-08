@@ -11,6 +11,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.models.base import Base
 
 if TYPE_CHECKING:
+    from app.db.models.core_memory import UserCoreMemory
     from app.db.models.thread import Thread
 
 
@@ -67,6 +68,12 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
         order_by="Thread.created_at",
+    )
+    core_memory: Mapped[list["UserCoreMemory"]] = relationship(
+        "UserCoreMemory",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        order_by="UserCoreMemory.key",
     )
 
     __table_args__ = (

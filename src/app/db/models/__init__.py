@@ -5,6 +5,7 @@ Usage:
 """
 
 from app.db.models.base import Base
+from app.db.models.core_memory import UserCoreMemory
 from app.db.models.memory import MemoryItem
 from app.db.models.message import Message
 from app.db.models.run import Run, RunEvent
@@ -19,4 +20,5 @@ __all__ = [
     "RunEvent",
     "Thread",
     "User",
+    "UserCoreMemory",
 ]

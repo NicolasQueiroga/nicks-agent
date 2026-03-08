@@ -5,7 +5,7 @@ from typing import Any
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
-from app.services.llm.base import LLMProvider, LocalModelUnavailable
+from app.services.llm.base import ChatResponse, LLMProvider, LocalModelUnavailable
 from app.services.llm.providers import (
     LocalOpenAICompatibleProvider,
     OpenAIProvider,
@@ -154,6 +154,46 @@ async def stream_with_fallback(
                 pass
 
         return _stub_provider.stream_chat(messages), _stub_provider.name, _stub_provider.model
+
+
+async def complete_with_fallback(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
+) -> tuple[ChatResponse, str, str]:
+    """Non-streaming chat completion with automatic fallback.
+
+    Mirrors ``stream_with_fallback`` but returns a full ``ChatResponse``
+    (with optional tool calls) instead of a token iterator.
+
+    Returns:
+        Tuple of (ChatResponse, provider name, model name)
+    """
+    provider = get_provider()
+
+    try:
+        response = await provider.chat_complete(messages, tools)
+        return response, provider.name, provider.model
+
+    except (LocalModelUnavailable, Exception) as e:
+        logger.warning(
+            "llm_complete_primary_failed",
+            provider=provider.name,
+            error=str(e),
+        )
+
+        # Try fallback
+        if _fallback_provider is not None:
+            logger.info("llm_complete_fallback_activated", provider=_fallback_provider.name)
+            try:
+                response = await _fallback_provider.chat_complete(messages, tools)
+                return response, _fallback_provider.name, _fallback_provider.model
+            except Exception:
+                pass
+
+        # Stub as last resort (no tool support)
+        logger.warning("llm_complete_using_stub", reason="All providers failed")
+        response = await _stub_provider.chat_complete(messages)
+        return response, _stub_provider.name, _stub_provider.model
 
 
 def get_fallback_provider() -> LLMProvider | None:

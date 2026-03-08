@@ -7,7 +7,11 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { ThinkingBubble } from '@/components/thinking-bubble'
-import { type ThinkingTrace, extractThinkingSummary, formatThinkingDuration } from '@/lib/thinking-utils'
+import {
+  type ThinkingTrace,
+  extractThinkingSummary,
+  formatThinkingDuration,
+} from '@/lib/thinking-utils'
 import { api } from '@/api/client'
 import type { Message, Run } from '@/types/api'
 
@@ -524,7 +528,11 @@ export function PlaygroundPage() {
                     {thinkingTraces.map((trace) => (
                       <ThinkingBubble
                         key={trace.index}
-                        summary={trace.done ? extractThinkingSummary(trace.trace ?? trace.content) : trace.content}
+                        summary={
+                          trace.done
+                            ? extractThinkingSummary(trace.trace ?? trace.content)
+                            : trace.content
+                        }
                         trace={trace.trace}
                         isDone={trace.done}
                         durationLabel={formatThinkingDuration(trace.startTime, trace.endTime)}
@@ -532,8 +540,8 @@ export function PlaygroundPage() {
                         onToggle={() =>
                           setThinkingTraces((prev) =>
                             prev.map((t) =>
-                              t.index === trace.index ? { ...t, expanded: !t.expanded } : t,
-                            ),
+                              t.index === trace.index ? { ...t, expanded: !t.expanded } : t
+                            )
                           )
                         }
                       />
