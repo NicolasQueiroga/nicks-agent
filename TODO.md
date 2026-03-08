@@ -6,6 +6,36 @@
 
 ---
 
+## Priority Matrix — Path to 1M Users
+
+> **What actually gates shipping a useful super-agent at scale.**
+
+### 🔴 Critical Path (blocks the product being useful)
+
+| Priority | Phase | What | Why |
+|----------|-------|------|-----|
+| 1 | 7.1–7.2 | Tool registry + execution | Without this, the agent is just a chatbot with memory. The tool registry makes it an *agent*; `tool_runs` makes it auditable. |
+| 2 | 7.3 | Agent skills | On-demand instruction loading (OpenClaw SKILL.md pattern). Without it, every capability must live in the system prompt — thousands of wasted tokens at 50+ skills. |
+| 3 | 13.1 | Webapp frontend | No user-facing interface = no product. Admin dashboard exists but users need their own UI. |
+
+### 🟡 Critical Path (blocks 1M-user scale)
+
+| Priority | Phase | What | Why |
+|----------|-------|------|-----|
+| 4 | 12.3 | PgBouncer + partitioning | Postgres connection pooling is a hard wall. 1M users will exhaust connections before CPU. Table partitioning on `messages`/`run_events` is mandatory (unbounded growth). **Start early — cheap now, painful to retrofit.** |
+| 5 | 10 | Observability | Can't operate 1M users blind. OTel + Prometheus = how you find the bottleneck when p99 jumps from 200ms to 2s. |
+| 6 | 8 | Sandbox executor | The difference between chatbot and useful agent. Web search, code execution, file generation all need sandboxing. K8s Jobs for isolation at scale. |
+
+### 🟢 Important But Not Blocking
+
+| Priority | Phase | What | Why |
+|----------|-------|------|-----|
+| 7 | 5.5 | Voice input | High user-value, zero architectural dependency. Independent track, ship anytime. |
+| 8 | 9 | Heartbeat / autonomy | Differentiator (proactive agent), but agent is already useful without it. |
+| 9 | 11 | Security hardening | Needed before public launch but not for alpha. |
+
+---
+
 ## Phase 0 — Repo + DevEx foundation ✅
 
 * [x] `uv` setup: `pyproject.toml`, `uv sync`, `uv lock`
@@ -159,6 +189,9 @@ as a separate live UI element, and persist a lightweight audit record.
 * [x] **Chat message view** (`chat-message.tsx`) — eagerly fetches run details, renders
       `ThinkingBubble` chips above the message bubble using the stored `summary`; no expand
       (full trace not in DB); `~N words` label from persisted `word_count`
+* [x] `_strip_thinking_tags()` helper in `generator.py` — robust stripping that handles both
+      closed `<think>...</think>` and unclosed `<think>...EOF` blocks (models sometimes don't
+      close the thinking block, especially when interrupted or on long reasoning chains)
 
 **Design decisions to keep in mind for Phase 7:**
 
@@ -195,26 +228,38 @@ as a separate live UI element, and persist a lightweight audit record.
 * [x] Column-level SELECT in `get_or_load_messages` DB fallback (skip `metadata_` and other unused fields)
 * [x] Suppressed per-token debug logs in `emit_event` (too noisy at scale)
 
-### 6.3 Memory tiers (Letta/OpenClaw-inspired)
+### 6.3 Memory tiers (Letta/OpenClaw-inspired) ✅
 
 | Tier | Description | Storage | Injection |
 |------|-------------|---------|-----------|
-| **Core memory** | Always-in-context facts (name, prefs, active projects) | `user_core_memory` table (structured key-value) | Prepended as system message every run |
+| **Core memory** | Always-in-context facts (name, prefs, active projects) | `core_memory_entries` table (structured key-value) | Prepended as system message every run |
 | **Recall memory** | Searchable message history | `memory_items` (pgvector HNSW) | Top-k semantic recall per user message |
 | **Archival memory** | Long-term explicit facts ("remember this") | `memory_items` with `type='archival'` | Retrieved on demand via memory tools |
 
-* [ ] `user_core_memory` table: user_id, key, value, updated_at
-* [ ] Core memory CRUD endpoints: `GET/PUT /v1/users/{id}/core-memory`
-* [ ] Agent can self-update core memory via tool calls
-* [ ] HNSW index on `memory_items.embedding` (ivfflat for < 1M rows, HNSW for scale)
-* [ ] Prompt packer: inject summary of recalled memories, not raw chunks
+* [x] `core_memory_entries` table: user_id (FK), key, value, updated_at (migration: `add_user_core_memory`)
+* [x] Core memory CRUD endpoints: `GET/PUT/DELETE /v1/users/{id}/core-memory`, `GET/PUT /v1/users/me/core-memory`
+* [x] Core memory cached in Redis (`CORE_MEMORY_CACHE_TTL=3600`), invalidated on write
+* [x] Agent self-updates core memory via `core_memory_save` and `core_memory_remove` tool calls
+* [x] HNSW index on `memory_items.embedding` (pgvector `vector_cosine_ops`)
+* [x] Prompt packer (`services/memory/packer.py`): `pack_context()` assembles system prompt (tool instructions + core memory + recalled memories) + conversation history
+* [x] Config: `CORE_MEMORY_CACHE_TTL`, `CORE_MEMORY_MAX_ENTRIES=50`, `CORE_MEMORY_MAX_VALUE_LENGTH=5000`
 
-### 6.3 Retrieval
+### 6.3.1 Semantic retrieval ✅
 
-* [ ] Top-k semantic recall per user message (configurable k, default 5)
-* [ ] Hybrid search: vector similarity + keyword (for exact matches like dates, IDs)
-* [ ] Relevance scoring and deduplication before injection
-* [ ] Token-aware packing: retrieved memories compete with message history for budget
+* [x] Top-k semantic recall per user message (`services/memory/retrieval.py`)
+* [x] Configurable k (`MEMORY_RECALL_K=5`) and cosine distance threshold (`MEMORY_RECALL_THRESHOLD=0.5`)
+* [x] Kill switch: `MEMORY_RECALL_ENABLED=true` — one env var to disable retrieval globally
+* [x] Graceful degradation: stub provider → skip retrieval; embedding failure → empty result; DB error → rollback + empty result (never blocks generation)
+* [x] `recall_memories()` uses `CAST(:param AS vector)` for pgvector compatibility with SQLAlchemy bind params
+* [x] `format_recalled_memories()` renders memories as tagged bullet list with dates for injection into system prompt
+* [ ] Hybrid search: vector similarity + keyword (for exact matches like dates, IDs, proper nouns where cosine distance fails)
+* [ ] Relevance scoring and deduplication before injection (currently relies on threshold only)
+* [ ] Token-aware packing: retrieved memories compete with message history for budget (not critical at 128k context, but will matter when skills inject long prompts)
+
+> **⚠️ Scale concern:** At 1M users × 50 memories = 50M rows, the HNSW index handles ANN search
+> fine, but the `WHERE user_id = :id` filter runs *after* the vector scan. Add a composite index:
+> `CREATE INDEX ON memory_items (user_id) WHERE embedding IS NOT NULL` so Postgres filters by
+> user *before* entering ANN. Do this in the next migration.
 
 ### 6.4 Ingestion endpoints
 
@@ -237,12 +282,13 @@ as a separate live UI element, and persist a lightweight audit record.
 > - **Storage:** raw uploaded files go to MinIO/S3 (local MinIO container) — object storage interface needed before this can ship
 > - **Sandbox boundary:** heavy parsing (large PDFs, scanned docs with OCR) and safety classification run inside sandbox; lightweight extraction stays in-process
 
-### 6.5 Memory tools (agent-callable)
+### 6.5 Memory tools (agent-callable) 🟡
 
-* [ ] `memory.search(query)` — semantic search across recall + archival
-* [ ] `memory.remember(fact)` — store to archival memory
-* [ ] `memory.update_core(key, value)` — update core memory
-* [ ] `memory.forget(memory_id)` — soft-delete a memory item
+* [x] `core_memory_save(key, value)` — save/update core memory (via tool call in agentic loop)
+* [x] `core_memory_remove(key)` — remove core memory entry (via tool call in agentic loop)
+* [ ] `memory_search(query)` — semantic search across recall + archival (uses `recall_memories()` under the hood)
+* [ ] `memory_remember(fact)` — store to archival memory (`memory_items` with `type='archival'`)
+* [ ] `memory_forget(memory_id)` — soft-delete a memory item
 
 ---
 
@@ -251,12 +297,27 @@ as a separate live UI element, and persist a lightweight audit record.
 **The agent's hands. Typed, permissioned, auditable tool execution
 with an on-demand skill system inspired by OpenClaw.**
 
-### 7.0 Agentic generation loop (ReAct via function calling)
+### 7.0 Agentic generation loop (ReAct via function calling) ✅
 
 **This is the core architectural change that makes the system an agent.**
-The single LLM call in `chat_runner.py` becomes an iterative loop using the
+The single LLM call in `generator.py` becomes an iterative loop using the
 OpenAI function calling protocol — natively supported by Qwen3 via MLX/vLLM and
 by the OpenAI fallback provider.
+
+**What was built (on branch `feat/core-memory`):**
+
+* [x] `chat_with_tools(messages, tools) → ToolCallResponse | TextResponse` on `LLMProvider` ABC
+* [x] Implemented in `LocalLLMProvider`: OpenAI-compatible `/v1/chat/completions` with `tools` param
+* [x] Implemented in `OpenAIProvider`: standard function calling
+* [x] Implemented in `StubProvider`: simulate tool calls for testing (returns `core_memory_save` when prompted)
+* [x] `complete_with_fallback()` in `selector.py` — non-streaming tool-aware completion with provider fallback chain
+* [x] `AGENT_MAX_ITERATIONS` env var (default: `10`) — guard against infinite loops
+* [x] ReAct loop in `generator.py`: tool calls → execute → inject result → re-call LLM → repeat until text response or iteration limit
+* [x] SSE events for tool execution: `tool.started`, `tool.finished` with name, arguments, result, iteration index
+* [x] `_strip_thinking_tags()` handles both closed and unclosed `<think>` blocks robustly
+* [x] `pack_context()` centralises prompt assembly (system + core memory + recalled memories + history)
+* [ ] `LOCAL_LLM_THINKING` env var — toggle Qwen3 thinking mode per-request (enable for complex multi-tool, disable for simple chat to reduce latency)
+* [ ] On iteration limit reached: emit `run.iteration_limit` event, return best available partial response
 
 **Model strategy — reasoning models only:**
 
@@ -266,82 +327,50 @@ by the OpenAI fallback provider.
 | 2 | OpenAI | `gpt-5-mini` | ✅ Native | ✅ Native | Fallback — cost per token |
 | 3 | Stub | — | ✅ Simulated | ✅ Simulated | Tests only |
 
-**Why reasoning models:**
-- Tool orchestration is a planning problem — the agent must decide which tools to call, in what order, and when to stop
-- Reasoning models handle multi-signal aggregation (combining noisy, heterogeneous inputs) significantly better than instruct-only models
-- The internal reasoning trace is a natural audit log for debugging incorrect tool decisions
-- Qwen3's thinking mode can be toggled per-request — enable for complex multi-tool runs, disable for simple one-shot replies (latency trade-off)
-
-**Handling the internal reasoning trace (Qwen3 `<think>` blocks):**
-- Internal chain-of-thought is **never** exposed directly to users
-- `<think>...</think>` content is stripped from the user-facing response stream
-- Optionally stored as `run_events` entry with type `run.thinking` (internal, admin-only visibility)
-- GPT-5 mini reasoning tokens are opaque by default — no special handling needed
-
-**The loop (`chat_runner.py`):**
-
-```python
-messages = build_context(thread)  # core memory + short-term + recalled memories
-for iteration in range(max_iterations):  # default: 10
-    response = await llm.chat_with_tools(messages, available_tools)
-    # strip <think>...</think> from user-facing content; optionally persist as internal event
-    if not response.tool_calls:
-        break  # final answer — stream visible tokens to user via SSE
-    for tool_call in response.tool_calls:
-        emit_event("tool.started", tool_call)
-        result = await tool_registry.execute(tool_call)
-        emit_event("tool.finished", result)
-        messages.append(tool_result_message(tool_call, result))
-# iteration limit hit → emit run.iteration_limit, return best available partial response
-```
-
-**Reasoning output design:**
-- The model reasons internally; the user sees: streamed final answer + short rationale (1–3 sentences)
-- Each tool call + result pair is persisted to `tool_runs` and emitted to the SSE stream — this is the auditable trace
-- Deterministic rules (threshold checks, schema validation) live in code, not in the LLM
-- `dangerous` tier tools pause the loop and emit `tool.approval_required` — client must confirm before execution resumes
-
 **SSE event sequence for a multi-tool run:**
 
 ```
 run.started
-run.thinking        {\"summary\": \"...\", \"index\": N, \"word_count\": N} (internal; full trace ephemeral/SSE-only)
-tool.started        {"name": "read_soil_humidity", "args": {...}}
-tool.finished       {"result": {"value": 18, "unit": "%"}, "duration_ms": 42}
-tool.started        {"name": "get_forecast", "args": {...}}
-tool.finished       {"result": {...}, "duration_ms": 310}
+run.thinking        {"summary": "...", "index": N, "word_count": N}
+tool.started        {"name": "core_memory_save", "arguments": "{...}", "iteration": 0}
+tool.finished       {"name": "core_memory_save", "result": {...}, "iteration": 0}
 assistant.token     (final answer streamed, thinking stripped)
 assistant.completed
 run.completed
 ```
 
-**LLM provider changes required:**
-
-* [ ] Add `chat_with_tools(messages, tools) → ToolCallResponse | TextResponse` to `LLMProvider` ABC
-* [ ] Implement in `LocalLLMProvider`: Ollama `/api/chat` with `tools` param + `think` toggle (env: `LOCAL_LLM_THINKING=true`)
-* [ ] Implement in `OpenAIProvider`: standard function calling (already supported)
-* [ ] Implement in `StubProvider`: simulate tool calls for testing
-* [x] Strip `<think>...</think>` blocks from streamed output; persist summary as `run.thinking` event (see Phase 6.2 ✅)
-* [ ] `LOCAL_LLM_THINKING` env var (default: `true`) — toggles Qwen3 thinking mode per-request; disable for simple conversational turns to reduce latency, enable for complex multi-tool chains where reasoning depth matters
-* [ ] `AGENT_MAX_ITERATIONS` env var (default: `10`) — guard against infinite loops
-* [ ] On limit reached: emit `run.iteration_limit` event, return best available partial response
+**Current limitations (to be addressed in 7.1–7.2):**
+- Tool definitions are hardcoded in `services/memory/tools.py`, not in a dynamic registry
+- No `tool_runs` table — tool executions are logged via SSE events but not durably persisted with structured schema
+- No permission tiers or approval workflow
+- Tool results are not cached
 
 ### 7.1 Tool registry
+
+**This is the single most important missing piece. The inflection point from chatbot to agent.**
 
 * [ ] `tools` table: name, description, JSON Schema (params + return), category, permission_tier
 * [ ] Tool discovery endpoint: `GET /v1/tools` (agent reads this to know what's available)
 * [ ] Permission tiers: `safe` (read-only), `standard` (write), `dangerous` (system, network)
 * [ ] Per-user tool allowlists (not every user gets every tool)
 * [ ] MCP (Model Context Protocol) adapter: connect external MCP servers as tool sources
+* [ ] Migrate existing `memory/tools.py` hardcoded tools into the registry
+
+> **Design note:** The registry interface should be designed for MCP from day one, even if the
+> adapter ships later. Each tool should have: `name`, `description`, `input_schema` (JSON Schema),
+> `output_schema`, `category`, `permission_tier`, `source` (builtin | mcp | user-defined),
+> `timeout_ms`, `max_output_bytes`.
 
 ### 7.2 Tool execution + persistence
 
-* [ ] `tool_runs` table: tool_name, input_params, output, duration_ms, error, run_id
-* [ ] Tool events emitted to Redis stream: `tool.started`, `tool.finished`, `tool.result`
+* [ ] `tool_runs` table: tool_name, input_params, output, duration_ms, error, run_id, iteration
+* [ ] Tool events emitted to Redis stream: `tool.started`, `tool.finished`, `tool.result` (partially done — events exist, DB persistence doesn't)
 * [ ] Result caching: identical tool calls within TTL return cached result
 * [ ] Output size limits: truncate large outputs, store full result in DB/object store
 
 ### 7.3 Agent skills (on-demand instruction loading)
+
+**The OpenClaw superpower. Without this, every capability is baked into the system prompt.**
 
 * [ ] `skills` table: name, description, prompt (markdown), tools_required, category
 * [ ] Skills are NOT always in context — agent loads them on demand (like OpenClaw's SKILL.md)
@@ -349,6 +378,10 @@ run.completed
 * [ ] Skill CRUD endpoints: `GET/POST/PUT/DELETE /v1/skills`
 * [ ] Built-in skills: web_search, code_review, file_management, scheduling
 * [ ] Skill composition: a skill can require other skills/tools as dependencies
+
+> **Scale concern:** At 50+ skills, the skill *descriptions* alone could consume significant
+> context. Consider a two-stage approach: (1) agent sees skill names + one-line descriptions,
+> (2) on selection, full skill prompt is injected. This keeps the base prompt lean.
 
 ### 7.4 Safety policy
 
@@ -446,7 +479,7 @@ Designed for Kubernetes Jobs at scale (1000+ concurrent sandboxes).**
 
 ---
 
-## Phase 10 — Observability (non-optional at 10M users)
+## Phase 10 — Observability (non-optional at 1M users)
 
 ### 10.1 Distributed tracing
 
@@ -462,7 +495,7 @@ Designed for Kubernetes Jobs at scale (1000+ concurrent sandboxes).**
 * [ ] Cache hit rate (LLM cache, embedding cache)
 * [ ] Tool execution duration and failure rate
 * [ ] Sandbox queue depth and wait time
-* [ ] Memory retrieval latency
+* [ ] Memory retrieval latency (pgvector query time)
 * [ ] Celery queue depth per queue
 * [ ] Active WebSocket/SSE connections
 
@@ -539,11 +572,14 @@ Designed for Kubernetes Jobs at scale (1000+ concurrent sandboxes).**
 
 ### 12.3 Data layer
 
+> **⚠️ Start early — these are cheap now and painful to retrofit.**
+
+* [ ] **PgBouncer**: Connection pooling in front of Postgres (**essential at 1M users** — async SQLAlchemy alone won't save you from connection exhaustion)
+* [ ] **Table partitioning**: `messages` and `run_events` partitioned by month (these tables grow unbounded; without partitioning, `VACUUM` and index maintenance become bottlenecks at 100M+ rows)
 * [ ] **Postgres**: Managed service (RDS, CloudNativePG) with read replicas
-* [ ] **PgBouncer**: Connection pooling in front of Postgres (essential at 10M users)
 * [ ] **Redis**: Redis Cluster or managed (ElastiCache) with persistence
 * [ ] **Object storage**: S3/MinIO for artifacts, file uploads, large tool outputs
-* [ ] Table partitioning: `messages` and `run_events` partitioned by month
+* [ ] **Composite index for retrieval**: `CREATE INDEX ON memory_items (user_id) WHERE embedding IS NOT NULL` — ensures pgvector filters by user before ANN scan (currently missing; critical at 50M+ memory items)
 
 ### 12.4 Sandbox in K8s
 
@@ -592,29 +628,57 @@ Designed for Kubernetes Jobs at scale (1000+ concurrent sandboxes).**
 
 ## Architecture evolution
 
-**Current structure works through Phase 5. Restructure as needed:**
+**Current structure (as of Phase 6.3 / 7.0):**
 
 ```
 services/
-├── redis/           # Client, cache, events, ratelimit
-├── llm/             # Provider abstraction (already exists)
-├── runs/            # Runner, locking, cancellation
-├── memory/          # Phase 6: embedding, retrieval, core memory
-├── tools/           # Phase 7: registry, execution, skills
-├── sandbox/         # Phase 8: executor, backends, policies
-└── context/         # Token budgeting, prompt packing, memory injection
+├── auth/            # User authentication (users.py)
+├── embedding/       # Embedding providers + selector (base, providers, selector)
+├── llm/             # LLM providers + selector (base, providers, selector)
+├── memory/          # Core memory, retrieval, packer, tools (core, retrieval, packer, tools)
+├── redis/           # Client, cache, events, memory, ratelimit
+└── runs/            # Generator, locking, cleanup (generator, lock, cleanup)
+
+db/models/           # Already split into individual files ✅
+├── base.py          # Base model class
+├── user.py
+├── thread.py
+├── message.py
+├── run.py
+├── memory.py        # MemoryItem (pgvector)
+└── core_memory.py   # CoreMemoryEntry
 ```
 
-**Database at scale:**
+**Next restructuring (when Phase 7.1 begins):**
+
+```
+services/
+├── ...existing...
+├── tools/           # Phase 7: registry, execution, skills
+│   ├── registry.py  # Tool table CRUD + discovery
+│   ├── executor.py  # Generic tool execution + caching
+│   ├── skills.py    # Skill table CRUD + on-demand loading
+│   └── builtin/     # Built-in tool implementations
+│       ├── memory.py    # Migrated from memory/tools.py
+│       ├── web.py       # web_search, etc.
+│       └── scheduler.py # scheduling tools
+├── sandbox/         # Phase 8: executor, backends, policies
+└── context/         # Token budgeting (when skills make prompts large)
+```
+
+**Database at scale (Phase 12 prep):**
+
 ```
 db/
-├── models/          # Split when models.py > 500 lines
-│   ├── user.py
-│   ├── thread.py
-│   ├── message.py
-│   ├── run.py
-│   ├── memory.py
-│   ├── tool.py
-│   └── sandbox.py
-└── partitions/      # Table partitioning for messages, events
+├── models/          # Already split ✅
+│   ├── ...existing...
+│   ├── tool.py      # Phase 7: tools + tool_runs
+│   ├── skill.py     # Phase 7: skills
+│   └── sandbox.py   # Phase 8: sandbox specs
+└── partitions/      # Phase 12: table partitioning for messages, events
 ```
+
+**`generator.py` is 999 lines.** When Phase 7.1 lands, extract:
+- Tool execution loop → `services/tools/executor.py`
+- Context assembly is already extracted → `services/memory/packer.py` ✅
+- Streaming + thinking filter → consider `services/runs/streaming.py`
