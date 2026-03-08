@@ -37,6 +37,8 @@ celery_app.conf.update(
     # Task routing (optional, for future scaling)
     task_routes={
         "app.worker.tasks.generate_run": {"queue": "generation"},
+        "app.worker.tasks.embed_messages": {"queue": "embedding"},
+        "app.worker.tasks.reembed_all": {"queue": "embedding"},
     },
     # Default queue
     task_default_queue="default",

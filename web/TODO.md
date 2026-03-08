@@ -50,14 +50,17 @@ It is **not** the end-user webapp — that is Phase 13 (see main TODO.md).
 - [x] Partial messages styled differently (italic, amber border, "(interrupted)")
 - [x] Markdown rendering (react-markdown + remark-gfm)
 - [x] Auto-resizing textarea
+- [x] Qwen3 thinking trace support: live `run.thinking_step` summaries during reasoning, collapsible `ThinkingBubble` with full trace on expand after `run.thinking`
+- [x] API key priority fix: `VITE_API_KEY` checked before `localStorage` (matches api client)
 
 ### UI Components
 - [x] Pagination, Dropdown, Dialog
 - [x] Badge, Button, Card, Input
-- [x] ChatMessage with run details
+- [x] ChatMessage with run details + thinking trace chips (`ThinkingBubble`)
 - [x] EventTimeline
 - [x] ErrorBoundary
 - [x] CopyButton with visual feedback
+- [x] ThinkingBubble: collapsible chip (summary label + expandable full trace, spinner while active)
 
 ### Performance
 - [x] Code splitting with lazy loading (~307KB main bundle)

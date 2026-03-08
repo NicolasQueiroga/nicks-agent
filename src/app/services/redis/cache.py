@@ -91,6 +91,94 @@ async def invalidate_cache(prompt_hash: str) -> None:
     logger.debug("cache_invalidated", prompt_hash=prompt_hash)
 
 
+# --- Embedding cache ---
+
+
+def _embedding_cache_key(content_hash: str) -> str:
+    """Get the Redis key for a cached embedding."""
+    return f"cache:embedding:{content_hash}"
+
+
+def compute_content_hash(text: str) -> str:
+    """
+    Compute a SHA-256 hash of text content for embedding dedup.
+
+    Args:
+        text: The text to hash
+
+    Returns:
+        Full 64-char SHA-256 hex digest
+    """
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+async def get_cached_embedding(content_hash: str) -> list[float] | None:
+    """
+    Get a cached embedding vector by content hash.
+
+    Args:
+        content_hash: SHA-256 hash of the text
+
+    Returns:
+        The cached embedding vector, or None if not found
+    """
+    redis = await get_redis()
+    key = _embedding_cache_key(content_hash)
+
+    cached = await redis.get(key)
+    if cached:
+        logger.debug("embedding_cache_hit", content_hash=content_hash[:16])
+        result: list[float] = orjson.loads(cached)
+        return result
+
+    return None
+
+
+async def set_cached_embedding(
+    content_hash: str,
+    embedding: list[float],
+    ttl: int | None = None,
+) -> None:
+    """
+    Cache an embedding vector by content hash.
+
+    Args:
+        content_hash: SHA-256 hash of the text
+        embedding: The embedding vector
+        ttl: Cache TTL in seconds (default: from settings)
+    """
+    redis = await get_redis()
+    key = _embedding_cache_key(content_hash)
+    ttl = ttl or settings.embedding_cache_ttl
+
+    serialized = orjson.dumps(embedding)
+    await redis.setex(key, ttl, serialized)
+    logger.debug("embedding_cache_set", content_hash=content_hash[:16], ttl=ttl)
+
+
+async def invalidate_all_embedding_cache() -> None:
+    """
+    Invalidate all cached embeddings.
+
+    Called after a model change + re-embedding to clear stale cache.
+    Uses SCAN to avoid blocking Redis with KEYS command.
+    """
+    redis = await get_redis()
+    cursor: int = 0
+    deleted = 0
+
+    while True:
+        cursor, keys = await redis.scan(cursor=cursor, match="cache:embedding:*", count=100)
+        if keys:
+            await redis.delete(*keys)
+            deleted += len(keys)
+        if cursor == 0:
+            break
+
+    if deleted:
+        logger.info("embedding_cache_invalidated", deleted=deleted)
+
+
 async def get_cache_stats() -> dict[str, Any]:
     """
     Get cache statistics.

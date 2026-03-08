@@ -221,6 +221,320 @@ def enqueue_generation(run_id: str, thread_id: str) -> str:
 
 
 @celery_app.task(
+    name="app.worker.tasks.embed_messages",
+    queue="embedding",
+    autoretry_for=(Exception,),
+    retry_kwargs={"max_retries": 3},
+    retry_backoff=True,
+    retry_backoff_max=60,
+    retry_jitter=True,
+)
+def embed_messages(message_ids: list[str], user_id: str | None = None) -> dict[str, Any]:
+    """
+    Embed messages and store in memory_items for semantic retrieval.
+
+    Triggered after run_generation completes. Fetches messages from DB,
+    computes content hash, checks cache, embeds via provider, and upserts
+    into memory_items. Idempotent: skips if content_hash already exists.
+
+    Args:
+        message_ids: List of message IDs to embed
+        user_id: User who owns the messages (for memory_items.user_id)
+
+    Returns:
+        Dict with task result information
+    """
+
+    async def _embed() -> dict[str, Any]:
+        from app.db.models import MemoryItem, Message
+        from app.services.embedding.selector import get_embedding_provider
+        from app.services.redis.cache import (
+            compute_content_hash,
+            get_cached_embedding,
+            set_cached_embedding,
+        )
+
+        provider = get_embedding_provider()
+        embedded = 0
+        skipped = 0
+
+        async with get_db_context() as db:
+            # Fetch messages
+            result = await db.execute(select(Message).where(Message.id.in_(message_ids)))
+            messages = result.scalars().all()
+
+            for msg in messages:
+                if not msg.content or not msg.content.strip():
+                    skipped += 1
+                    continue
+
+                content_hash = compute_content_hash(msg.content)
+
+                # Check if already embedded (idempotent)
+                existing = await db.execute(
+                    select(MemoryItem.id).where(
+                        MemoryItem.content_hash == content_hash,
+                        MemoryItem.user_id == user_id,
+                    )
+                )
+                if existing.scalar_one_or_none():
+                    skipped += 1
+                    continue
+
+                # Check Redis embedding cache
+                cached = await get_cached_embedding(content_hash)
+                if cached:
+                    embedding = cached
+                else:
+                    embedding = await provider.embed_single(msg.content)
+                    await set_cached_embedding(content_hash, embedding)
+
+                # Create memory item
+                memory_item = MemoryItem(
+                    user_id=user_id,
+                    thread_id=msg.thread_id,
+                    source_message_id=msg.id,
+                    type="message",
+                    text=msg.content,
+                    embedding=embedding,
+                    embedding_model=provider.model,
+                    content_hash=content_hash,
+                    metadata_={"role": msg.role, "message_id": msg.id},
+                )
+                db.add(memory_item)
+                embedded += 1
+
+            if embedded > 0:
+                await db.commit()
+
+        return {"embedded": embedded, "skipped": skipped}
+
+    result: dict[str, Any] = _run_async(_embed())
+
+    logger.info(
+        "embed_messages_completed",
+        message_ids=message_ids,
+        user_id=user_id,
+        **result,
+    )
+
+    return result
+
+
+def enqueue_embed_messages(
+    message_ids: list[str],
+    user_id: str | None = None,
+) -> str | None:
+    """
+    Enqueue an embedding task.
+
+    Uses Celery if configured, otherwise runs as asyncio background task.
+
+    Args:
+        message_ids: List of message IDs to embed
+        user_id: User who owns the messages
+
+    Returns:
+        Celery task ID if using Celery, None otherwise
+    """
+    if settings.use_celery:
+        task = embed_messages.delay(message_ids, user_id)
+        task_id: str = task.id
+        logger.info(
+            "embed_enqueued",
+            task_id=task_id,
+            message_count=len(message_ids),
+            user_id=user_id,
+        )
+        return task_id
+    else:
+        # Fire-and-forget via asyncio
+        import asyncio
+
+        from app.db.models import MemoryItem, Message
+        from app.services.embedding.selector import get_embedding_provider
+        from app.services.redis.cache import (
+            compute_content_hash,
+            get_cached_embedding,
+            set_cached_embedding,
+        )
+
+        async def _embed_async() -> None:
+            try:
+                provider = get_embedding_provider()
+                async with get_db_context() as db:
+                    result = await db.execute(select(Message).where(Message.id.in_(message_ids)))
+                    messages = result.scalars().all()
+
+                    embedded = 0
+                    for msg in messages:
+                        if not msg.content or not msg.content.strip():
+                            continue
+
+                        content_hash = compute_content_hash(msg.content)
+
+                        existing = await db.execute(
+                            select(MemoryItem.id).where(
+                                MemoryItem.content_hash == content_hash,
+                                MemoryItem.user_id == user_id,
+                            )
+                        )
+                        if existing.scalar_one_or_none():
+                            continue
+
+                        cached = await get_cached_embedding(content_hash)
+                        if cached:
+                            embedding = cached
+                        else:
+                            embedding = await provider.embed_single(msg.content)
+                            await set_cached_embedding(content_hash, embedding)
+
+                        memory_item = MemoryItem(
+                            user_id=user_id,
+                            thread_id=msg.thread_id,
+                            source_message_id=msg.id,
+                            type="message",
+                            text=msg.content,
+                            embedding=embedding,
+                            embedding_model=provider.model,
+                            content_hash=content_hash,
+                            metadata_={"role": msg.role, "message_id": msg.id},
+                        )
+                        db.add(memory_item)
+                        embedded += 1
+
+                    if embedded > 0:
+                        await db.commit()
+
+                    logger.info(
+                        "embed_asyncio_task_completed",
+                        message_count=len(message_ids),
+                        embedded=embedded,
+                        user_id=user_id,
+                    )
+            except Exception as e:
+                logger.error(
+                    "embed_asyncio_task_failed",
+                    message_ids=message_ids,
+                    user_id=user_id,
+                    error=str(e),
+                )
+
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(_embed_async())
+        except RuntimeError:
+            pass
+
+        logger.info(
+            "embed_enqueued_asyncio",
+            message_count=len(message_ids),
+            user_id=user_id,
+        )
+        return None
+
+
+@celery_app.task(
+    name="app.worker.tasks.reembed_all",
+    queue="embedding",
+    time_limit=3600,  # 1 hour hard limit for full re-embed
+    soft_time_limit=3500,
+)
+def reembed_all(batch_delay_ms: int = 0) -> dict[str, Any]:
+    """
+    Re-embed all memory items using the current embedding model.
+
+    Safe, resumable, zero-downtime re-embedding job.
+    Processes items where embedding_model != current model in batches.
+    Each batch is committed independently, so crashes are resumable.
+
+    Args:
+        batch_delay_ms: Optional delay between batches to avoid overloading Ollama
+
+    Returns:
+        Dict with total processed, skipped, and error counts
+    """
+    import time
+
+    async def _reembed() -> dict[str, Any]:
+        from app.db.models import MemoryItem
+        from app.services.embedding.selector import get_embedding_provider
+        from app.services.redis.cache import invalidate_all_embedding_cache
+
+        provider = get_embedding_provider()
+        current_model = provider.model
+        batch_size = settings.embedding_batch_size
+        total_processed = 0
+        total_errors = 0
+        batch_num = 0
+
+        while True:
+            async with get_db_context() as db:
+                # Fetch next batch of stale items
+                result = await db.execute(
+                    select(MemoryItem)
+                    .where(
+                        (MemoryItem.embedding_model != current_model)
+                        | (MemoryItem.embedding_model.is_(None))
+                        | (MemoryItem.embedding.is_(None))
+                    )
+                    .order_by(MemoryItem.id)
+                    .limit(batch_size)
+                )
+                items = result.scalars().all()
+
+                if not items:
+                    break
+
+                batch_num += 1
+                texts = [item.text for item in items]
+
+                try:
+                    embeddings = await provider.embed(texts)
+
+                    for item, emb in zip(items, embeddings, strict=True):
+                        item.embedding = emb
+                        item.embedding_model = current_model
+
+                    await db.commit()
+                    total_processed += len(items)
+
+                    logger.info(
+                        "reembed_batch_completed",
+                        batch=batch_num,
+                        batch_size=len(items),
+                        total_processed=total_processed,
+                    )
+                except Exception as e:
+                    logger.error(
+                        "reembed_batch_failed",
+                        batch=batch_num,
+                        error=str(e),
+                    )
+                    total_errors += len(items)
+                    await db.rollback()
+
+            if batch_delay_ms > 0:
+                time.sleep(batch_delay_ms / 1000.0)
+
+        # Invalidate embedding cache after full re-embed
+        if total_processed > 0:
+            await invalidate_all_embedding_cache()
+
+        return {
+            "model": current_model,
+            "total_processed": total_processed,
+            "total_errors": total_errors,
+            "batches": batch_num,
+        }
+
+    result: dict[str, Any] = _run_async(_reembed())
+
+    logger.info("reembed_all_completed", **result)
+    return result
+
+
+@celery_app.task(
     name="app.worker.tasks.prune_old_runs",
     queue="default",
 )

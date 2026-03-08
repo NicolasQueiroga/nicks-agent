@@ -61,8 +61,64 @@ async def emit_event(
     elif event_type in ("run.completed", "run.failed", "error"):
         await redis.expire(stream_key, settings.redis_stream_ttl_seconds)
 
-    logger.debug("event_emitted", run_id=run_id, type=event_type, entry_id=entry_id)
+    # Suppress per-token debug logs — too noisy at scale (~200 lines/run)
+    if not event_type.endswith(".token") and event_type != "run.thinking_step":
+        logger.debug("event_emitted", run_id=run_id, type=event_type, entry_id=entry_id)
     return entry_id
+
+
+async def emit_events_batch(
+    run_id: str,
+    events: list[tuple[str, dict[str, Any] | None, int | None]],
+) -> None:
+    """
+    Emit multiple events to a Redis Stream in a single pipeline.
+
+    Avoids N sequential round trips for lifecycle events emitted
+    before the first token (run.created, run.started, llm.request, etc.).
+
+    Args:
+        run_id: The run identifier
+        events: List of (event_type, data, seq) tuples
+    """
+    redis = await get_redis()
+    settings = get_settings()
+    stream_key = _run_stream_key(run_id)
+
+    async with redis.pipeline(transaction=False) as pipe:
+        set_safety_ttl = False
+        set_completion_ttl = False
+
+        for event_type, data, seq in events:
+            entry: dict[str, str] = {
+                "type": event_type,
+                "data": json_dumps(data) if data else "{}",
+                "timestamp": datetime.now(UTC).isoformat(),
+            }
+            if seq is not None:
+                entry["seq"] = str(seq)
+
+            await pipe.xadd(
+                stream_key, entry, maxlen=settings.redis_stream_maxlen, approximate=True
+            )
+
+            if event_type == "run.created":
+                set_safety_ttl = True
+            elif event_type in ("run.completed", "run.failed", "error"):
+                set_completion_ttl = True
+
+        # Set TTL once (safety or completion)
+        if set_completion_ttl:
+            await pipe.expire(stream_key, settings.redis_stream_ttl_seconds)
+        elif set_safety_ttl:
+            await pipe.expire(stream_key, settings.redis_stream_safety_ttl_seconds)
+
+        await pipe.execute()
+
+    # Log non-token events
+    for event_type, _data, _seq in events:
+        if not event_type.endswith(".token") and event_type != "run.thinking_step":
+            logger.debug("event_emitted_batch", run_id=run_id, type=event_type)
 
 
 async def read_events(

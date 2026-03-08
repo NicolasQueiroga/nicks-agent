@@ -1,6 +1,6 @@
 """Run and RunEvent models."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import uuid7
 
@@ -41,6 +41,7 @@ class Run(Base):
     )  # 'queued', 'running', 'completed', 'failed', 'cancelled'
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
         server_default=func.now(),
         nullable=False,
     )

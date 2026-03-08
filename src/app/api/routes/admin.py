@@ -3,12 +3,21 @@
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
+from sqlalchemy import func, select
 
-from app.api.deps import ApiKey
+from app.api.deps import ApiKey, DbSession
+from app.core.config import get_settings
 from app.core.json import json_loads
 from app.core.logging import get_logger
 from app.core.security import is_admin_key
-from app.schemas import DeadLetterAckResponse, DeadLetterClearResponse, DeadLetterListResponse
+from app.db.models import MemoryItem
+from app.schemas import (
+    DeadLetterAckResponse,
+    DeadLetterClearResponse,
+    DeadLetterListResponse,
+    ReembedStatusResponse,
+    ReembedTriggerResponse,
+)
 from app.services.redis.client import get_redis
 from app.worker.tasks import DEAD_LETTER_KEY
 
@@ -109,3 +118,90 @@ async def clear_dead_letters(api_key: ApiKey) -> dict[str, Any]:
     logger.info("dead_letters_cleared", count=count)
 
     return {"cleared": count}
+
+
+# ---------------------------------------------------------------------------
+# Embedding management
+# ---------------------------------------------------------------------------
+
+
+@router.post("/reembed", response_model=ReembedTriggerResponse)
+async def trigger_reembed(
+    api_key: ApiKey,
+    batch_delay_ms: int = 0,
+) -> dict[str, Any]:
+    """
+    Trigger a full re-embedding of all memory items using the current model.
+
+    Safe and resumable: processes in batches with per-batch commits.
+    Old embeddings continue serving retrieval while re-embedding runs.
+
+    Args:
+        batch_delay_ms: Optional delay between batches (ms) to reduce Ollama load
+    """
+    _require_admin(api_key)
+
+    from app.worker.tasks import reembed_all
+
+    _settings = get_settings()
+
+    if _settings.use_celery:
+        task = reembed_all.delay(batch_delay_ms)
+        logger.info("reembed_triggered", task_id=task.id, batch_delay_ms=batch_delay_ms)
+        return {
+            "task_id": task.id,
+            "message": f"Re-embedding job queued (model: {_settings.embedding_model})",
+        }
+    else:
+        # Run synchronously in-process for non-Celery setups
+        result = reembed_all(batch_delay_ms)
+        logger.info("reembed_completed_sync", **result)
+        return {
+            "task_id": None,
+            "message": (
+                f"Re-embedding completed: {result['total_processed']} items "
+                f"processed, {result['total_errors']} errors"
+            ),
+        }
+
+
+@router.get("/reembed/status", response_model=ReembedStatusResponse)
+async def reembed_status(api_key: ApiKey, db: DbSession) -> dict[str, Any]:
+    """
+    Get the current status of the embedding pipeline.
+
+    Shows total items, how many are embedded with the current model,
+    how many need re-embedding, and how many have no embedding at all.
+    """
+    _require_admin(api_key)
+
+    _settings = get_settings()
+    current_model = _settings.embedding_model
+
+    # Count total memory items
+    total_result = await db.execute(select(func.count(MemoryItem.id)))
+    total_items: int = total_result.scalar_one()
+
+    # Count items with current model
+    current_result = await db.execute(
+        select(func.count(MemoryItem.id)).where(MemoryItem.embedding_model == current_model)
+    )
+    current_model_items: int = current_result.scalar_one()
+
+    # Count unembedded items (no embedding at all)
+    unembedded_result = await db.execute(
+        select(func.count(MemoryItem.id)).where(MemoryItem.embedding.is_(None))
+    )
+    unembedded_items: int = unembedded_result.scalar_one()
+
+    # Stale = has embedding but wrong model
+    stale_items = total_items - current_model_items - unembedded_items
+
+    return {
+        "embedding_model": current_model,
+        "embedding_dimension": _settings.embedding_dimension,
+        "total_items": total_items,
+        "current_model_items": current_model_items,
+        "stale_items": max(0, stale_items),
+        "unembedded_items": unembedded_items,
+    }

@@ -14,6 +14,7 @@ from app.api.middleware import LoggingMiddleware, RateLimitMiddleware, RequestId
 from app.core.config import settings
 from app.core.logging import get_logger, setup_logging
 from app.db.session import close_db, init_db
+from app.services.embedding.selector import close_embedding_provider, initialize_embedding_provider
 from app.services.llm import close_providers, initialize_provider
 from app.services.redis.client import close_redis, init_redis
 from app.services.runs.cleanup import (
@@ -54,6 +55,9 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         # Initialize LLM provider
         initialize_provider()
 
+        # Initialize embedding provider
+        initialize_embedding_provider()
+
         # Start periodic stale-run cleanup
         start_periodic_cleanup()
 
@@ -72,6 +76,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         await stop_periodic_cleanup()
 
         # Close connections in reverse order
+        await close_embedding_provider()
         await close_providers()
         await close_redis()
         await close_db()

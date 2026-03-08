@@ -42,7 +42,7 @@ dev-celery: _ensure-env _ensure-deps up wait-healthy migrate ## Start dev server
 	@echo "${GREEN}Starting API + Celery worker + beat...${RESET}"
 	@echo "${YELLOW}Press Ctrl+C to stop all processes${RESET}"
 	@trap 'kill 0' EXIT; \
-	uv run celery -A app.worker.celery_app worker --loglevel=info -Q default,generation & \
+	uv run celery -A app.worker.celery_app worker --loglevel=info -Q default,generation,embedding & \
 	uv run celery -A app.worker.celery_app beat --loglevel=info & \
 	USE_CELERY=true uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
@@ -133,11 +133,11 @@ redis-cli: ## Open redis CLI
 
 ##@ Celery (individual processes)
 worker: ## Run Celery worker
-	uv run celery -A app.worker.celery_app worker --loglevel=info -Q default,generation
+	uv run celery -A app.worker.celery_app worker --loglevel=info -Q default,generation,embedding
 
 worker-dev: ## Run Celery worker with auto-reload
 	uv run watchmedo auto-restart --directory=./src --pattern='*.py' --recursive -- \
-		celery -A app.worker.celery_app worker --loglevel=info -Q default,generation
+		celery -A app.worker.celery_app worker --loglevel=info -Q default,generation,embedding
 
 beat: ## Run Celery beat scheduler
 	uv run celery -A app.worker.celery_app beat --loglevel=info

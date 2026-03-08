@@ -6,6 +6,8 @@ import remarkGfm from 'remark-gfm'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import { ThinkingBubble } from '@/components/thinking-bubble'
+import { type ThinkingTrace, extractThinkingSummary, formatThinkingDuration } from '@/lib/thinking-utils'
 import { api } from '@/api/client'
 import type { Message, Run } from '@/types/api'
 
@@ -16,6 +18,7 @@ export function PlaygroundPage() {
   const [currentRun, setCurrentRun] = useState<Run | null>(null)
   const [streamingContent, setStreamingContent] = useState('')
   const [isStreaming, setIsStreaming] = useState(false)
+  const [thinkingTraces, setThinkingTraces] = useState<ThinkingTrace[]>([])
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const eventSourceRef = useRef<EventSource | null>(null)
 
@@ -100,12 +103,13 @@ export function PlaygroundPage() {
       setCurrentRun(null)
       setIsStreaming(false)
       setStreamingContent('')
+      setThinkingTraces([])
       // Refetch after a delay to get the real message from backend
       setTimeout(() => refetchMessages(), 500)
     },
   })
 
-  const getApiKey = () => localStorage.getItem('apiKey') || import.meta.env.VITE_API_KEY || ''
+  const getApiKey = () => import.meta.env.VITE_API_KEY || localStorage.getItem('apiKey') || ''
 
   // Send message and handle streaming
   const sendMessage = async () => {
@@ -158,6 +162,7 @@ export function PlaygroundPage() {
     setMessages((prev) => [...prev, tempMessage])
     setStreamingContent('')
     setIsStreaming(true)
+    setThinkingTraces([])
 
     try {
       // Create the message via API
@@ -189,7 +194,68 @@ export function PlaygroundPage() {
 
       let fullContent = ''
 
-      // Listen for token events
+      // Listen for thinking step summaries (sentence-level, not per-token)
+      eventSource.addEventListener('run.thinking_step', (event) => {
+        try {
+          const { summary } = JSON.parse(event.data) as { summary: string }
+          setThinkingTraces((prev) => {
+            const last = prev[prev.length - 1]
+            if (!last || last.done) {
+              // Start a new trace slot on first step
+              return [
+                ...prev,
+                {
+                  index: prev.length,
+                  content: summary,
+                  done: false,
+                  expanded: false,
+                  startTime: Date.now(),
+                },
+              ]
+            }
+            // Update the current trace's display text with the latest step
+            return [...prev.slice(0, -1), { ...last, content: summary }]
+          })
+        } catch (err) {
+          console.error('Error parsing thinking_step event:', err)
+        }
+      })
+
+      // Listen for thinking completion (durable — mark done, collapse)
+      eventSource.addEventListener('run.thinking', (event) => {
+        try {
+          const { content, index } = JSON.parse(event.data) as { content: string; index: number }
+          setThinkingTraces((prev) => {
+            const updated = [...prev]
+            if (updated[index]) {
+              updated[index] = {
+                ...updated[index],
+                content: updated[index].content, // Keep the last step summary as display text
+                trace: content, // Full trace available on expand
+                done: true,
+                expanded: false,
+                endTime: Date.now(),
+              }
+            } else {
+              // Safety: run.thinking arrived without prior thinking_step events
+              updated[index] = {
+                index,
+                content: extractThinkingSummary(content),
+                trace: content,
+                done: true,
+                expanded: false,
+                startTime: Date.now(),
+                endTime: Date.now(),
+              }
+            }
+            return updated
+          })
+        } catch (err) {
+          console.error('Error parsing thinking event:', err)
+        }
+      })
+
+      // Listen for content tokens
       eventSource.addEventListener('assistant.token', (event) => {
         try {
           const eventData = JSON.parse(event.data)
@@ -223,6 +289,7 @@ export function PlaygroundPage() {
         setIsStreaming(false)
         setCurrentRun(null)
         setStreamingContent('')
+        // NOTE: thinkingTraces intentionally NOT cleared — traces persist above the completed message
         // Refetch to sync with real data
         setTimeout(() => refetchMessages(), 500)
       })
@@ -253,6 +320,7 @@ export function PlaygroundPage() {
         setIsStreaming(false)
         setCurrentRun(null)
         setStreamingContent('')
+        // NOTE: thinkingTraces intentionally NOT cleared — traces persist above the completed message
         // Refetch to sync with real data
         setTimeout(() => refetchMessages(), 500)
       })
@@ -264,6 +332,7 @@ export function PlaygroundPage() {
         setIsStreaming(false)
         setCurrentRun(null)
         setStreamingContent('')
+        setThinkingTraces([])
         try {
           const eventData = JSON.parse(event.data)
           const errorMsg = eventData.error || 'Unknown error'
@@ -290,6 +359,7 @@ export function PlaygroundPage() {
         setIsStreaming(false)
         setCurrentRun(null)
         setStreamingContent('')
+        setThinkingTraces([])
         try {
           const eventData = JSON.parse((event as MessageEvent).data || '{}')
           const errorMsg = eventData.error || 'Connection error'
@@ -320,6 +390,7 @@ export function PlaygroundPage() {
           setIsStreaming(false)
           setCurrentRun(null)
           setStreamingContent('')
+          setThinkingTraces([])
           refetchMessages()
         }
       }
@@ -446,20 +517,47 @@ export function PlaygroundPage() {
                 </div>
               ))}
 
-              {/* Streaming message */}
-              {streamingContent && (
+              {/* Thinking traces — above the response bubble */}
+              {thinkingTraces.length > 0 && (
                 <div className="flex justify-start">
-                  <div className="max-w-[80%] rounded-lg px-4 py-2 bg-muted">
-                    <div className="prose prose-sm dark:prose-invert max-w-none">
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamingContent}</ReactMarkdown>
-                    </div>
-                    <Loader2 className="h-4 w-4 animate-spin mt-2" />
+                  <div className="max-w-[80%] space-y-1 px-1">
+                    {thinkingTraces.map((trace) => (
+                      <ThinkingBubble
+                        key={trace.index}
+                        summary={trace.done ? extractThinkingSummary(trace.trace ?? trace.content) : trace.content}
+                        trace={trace.trace}
+                        isDone={trace.done}
+                        durationLabel={formatThinkingDuration(trace.startTime, trace.endTime)}
+                        expanded={trace.expanded}
+                        onToggle={() =>
+                          setThinkingTraces((prev) =>
+                            prev.map((t) =>
+                              t.index === trace.index ? { ...t, expanded: !t.expanded } : t,
+                            ),
+                          )
+                        }
+                      />
+                    ))}
                   </div>
                 </div>
               )}
 
-              {/* Loading indicator when waiting for stream to start */}
-              {isStreaming && !streamingContent && (
+              {/* Response bubble */}
+              {streamingContent && (
+                <div className="flex justify-start">
+                  <div className="max-w-[80%] rounded-lg px-4 py-3 bg-muted">
+                    <div className="prose prose-sm dark:prose-invert max-w-none">
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamingContent}</ReactMarkdown>
+                    </div>
+                    {isStreaming && (
+                      <Loader2 className="h-3 w-3 animate-spin text-muted-foreground mt-1" />
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Initial spinner — waiting for very first token */}
+              {isStreaming && thinkingTraces.length === 0 && !streamingContent && (
                 <div className="flex justify-start">
                   <div className="rounded-lg px-4 py-2 bg-muted">
                     <Loader2 className="h-4 w-4 animate-spin" />

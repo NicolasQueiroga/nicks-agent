@@ -253,24 +253,38 @@ Headers: `Idempotency-Key` to prevent duplicates.
 | `DATABASE_URL` | `postgresql+asyncpg://...` | PostgreSQL URL |
 | `REDIS_URL` | `redis://localhost:6379/0` | Redis URL |
 | `CORS_ORIGINS` | `["http://localhost:3000"]` | Allowed origins |
-| `LOCAL_LLM_BASE_URL` | — | Local LLM endpoint (Ollama, vLLM) |
-| `LOCAL_LLM_MODEL` | `llama3.2` | Local model name |
+| `LOCAL_LLM_BASE_URL` | — | Local LLM endpoint (MLX, vLLM) |
+| `LOCAL_LLM_MODEL` | `Qwen/Qwen3-4B` | Local model name |
 | `OPENAI_API_KEY` | — | OpenAI fallback key |
-| `OPENAI_MODEL` | `gpt-4o-mini` | OpenAI model |
+| `OPENAI_MODEL` | `gpt-5-mini` | OpenAI model |
+| `EMBEDDING_BASE_URL` | — | Embedding server (OpenAI-compatible) |
+| `EMBEDDING_MODEL` | `nomic-embed-text` | Embedding model name |
+| `EMBEDDING_DIMENSION` | `768` | Embedding vector dimension |
 | `USE_CELERY` | `false` | Use Celery (vs asyncio) |
 | `SHORT_TERM_MEMORY_SIZE` | `15` | Recent messages per thread |
 | `EVENT_RETENTION_DAYS` | `365` | Keep events for N days |
 
 ## LLM Provider Selection
 
-1. **Local first** — `LOCAL_LLM_BASE_URL` (Ollama, LM Studio, vLLM)
+1. **Local first** — `LOCAL_LLM_BASE_URL` (MLX locally, vLLM in production)
 2. **OpenAI fallback** — if local fails and `OPENAI_API_KEY` is set
 3. **Stub** — deterministic responses when nothing is configured
 
+Models used: **Qwen3-4B** (reasoning, local) → **gpt-5-mini** (OpenAI fallback).
+
+## Embedding Provider
+
+Embedding runs as a **separate service** on its own port, exposing an OpenAI-compatible `/v1/embeddings` endpoint. Configure via `EMBEDDING_BASE_URL` (e.g. `http://localhost:8200/v1`). Falls back to a stub (zero vectors) if not set.
+
 ```bash
-# Using Ollama
-ollama serve && ollama pull llama3.2
-export LOCAL_LLM_BASE_URL=http://localhost:11434/v1
+# Local dev: start vLLM repo servers
+cd ~/Documents/vLLM && make local
+
+# Then in nicks-agent .env:
+LOCAL_LLM_BASE_URL=http://localhost:8100/v1
+LOCAL_LLM_MODEL=mlx-community/Qwen3-4B-4bit
+EMBEDDING_BASE_URL=http://localhost:8200/v1
+EMBEDDING_MODEL=nomic-embed-text
 ```
 
 ## Project Structure
