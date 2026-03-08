@@ -85,7 +85,11 @@ export function ChatMessage({ message, run, isHighlighted = false, onCopyLink }:
   const toggleTrace = (seq: number) =>
     setExpandedTraces((prev) => {
       const next = new Set(prev)
-      if (next.has(seq)) { next.delete(seq) } else { next.add(seq) }
+      if (next.has(seq)) {
+        next.delete(seq)
+      } else {
+        next.add(seq)
+      }
       return next
     })
 
