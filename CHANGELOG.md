@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.7.0](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.6.1...v0.7.0) (2026-03-08)
+
+
+### Features
+
+* core memory ([#41](https://github.com/NicolasQueiroga/nicks-agent/issues/41)) ([256b5e5](https://github.com/NicolasQueiroga/nicks-agent/commit/256b5e5dcbe4874557a05f4fd442a95026c4d658))
+
+
+### Documentation
+
+* update all markdown files to reflect v0.6.0 state ([#38](https://github.com/NicolasQueiroga/nicks-agent/issues/38)) ([8630040](https://github.com/NicolasQueiroga/nicks-agent/commit/86300408fad467ec6e39c19a865709867f84d0eb))
+
 ## [0.6.1](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.6.0...v0.6.1) (2026-03-04)
 
 
