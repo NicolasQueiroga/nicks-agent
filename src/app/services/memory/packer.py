@@ -18,6 +18,7 @@ Design for scale:
 - Core memory is cached in Redis (1h TTL) to avoid per-request DB hits.
 """
 
+import asyncio
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -96,23 +97,35 @@ async def pack_context(
     if user_id:
         system_parts: list[str] = [_SYSTEM_PROMPT]
 
-        # Core memory — always-in-context facts
-        core_entries = await get_core_memory(user_id, db)
+        # Fetch core memory and recalled memories in parallel (major latency win:
+        # recall_memories does an embedding call + pgvector query, ~50-150ms saved).
+        # History fetch runs concurrently too since it hits Redis/DB independently.
+        core_task = get_core_memory(user_id, db)
+        recall_task = recall_memories(user_id, query, db) if query else None
+        history_task = get_or_load_messages(thread_id, db)
+
+        if recall_task is not None:
+            core_entries, memories, messages = await asyncio.gather(
+                core_task, recall_task, history_task
+            )
+        else:
+            core_entries, messages = await asyncio.gather(core_task, history_task)
+            memories = []
+
         core_prompt = format_core_memory_for_prompt(core_entries)
         if core_prompt:
             system_parts.append(core_prompt)
 
-        # Recalled memories — semantically relevant long-term context
-        if query:
-            memories = await recall_memories(user_id, query, db)
-            recalled_prompt = format_recalled_memories(memories)
-            if recalled_prompt:
-                system_parts.append(recalled_prompt)
+        recalled_prompt = format_recalled_memories(memories)
+        if recalled_prompt:
+            system_parts.append(recalled_prompt)
 
         llm_messages.append({"role": "system", "content": "\n\n".join(system_parts)})
+    else:
+        # No user — just load history
+        messages = await get_or_load_messages(thread_id, db)
 
     # --- 2. Short-term conversation history ---
-    messages = await get_or_load_messages(thread_id, db)
     llm_messages.extend({"role": m["role"], "content": m["content"]} for m in messages)
 
     logger.debug(
