@@ -6,6 +6,8 @@ import {
   Ban,
   MessageSquare,
   Bot,
+  Brain,
+  Loader2,
   Wrench,
   Terminal,
   ChevronRight,
@@ -110,6 +112,54 @@ const eventConfig: Record<
     color: 'text-yellow-400',
     bgColor: 'bg-yellow-400/20',
     label: 'Cache Hit',
+  },
+  'run.thinking_started': {
+    icon: Loader2,
+    color: 'text-violet-400',
+    bgColor: 'bg-violet-400/20',
+    label: 'Thinking Started',
+  },
+  'run.thinking': {
+    icon: Brain,
+    color: 'text-violet-400',
+    bgColor: 'bg-violet-400/20',
+    label: 'Thinking',
+  },
+  'run.iteration_limit': {
+    icon: Ban,
+    color: 'text-amber-400',
+    bgColor: 'bg-amber-400/20',
+    label: 'Iteration Limit',
+  },
+  'tool.finished': {
+    icon: CheckCircle,
+    color: 'text-orange-400',
+    bgColor: 'bg-orange-400/20',
+    label: 'Tool Finished',
+  },
+  'llm.request': {
+    icon: Bot,
+    color: 'text-blue-400',
+    bgColor: 'bg-blue-400/20',
+    label: 'LLM Request',
+  },
+  'llm.cache_hit': {
+    icon: CheckCircle,
+    color: 'text-yellow-400',
+    bgColor: 'bg-yellow-400/20',
+    label: 'LLM Cache Hit',
+  },
+  'run.started': {
+    icon: Play,
+    color: 'text-green-400',
+    bgColor: 'bg-green-400/20',
+    label: 'Run Started',
+  },
+  'run.responding': {
+    icon: MessageSquare,
+    color: 'text-cyan-400',
+    bgColor: 'bg-cyan-400/20',
+    label: 'Composing Response',
   },
 }
 

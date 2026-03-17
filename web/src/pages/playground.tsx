@@ -7,13 +7,22 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { ThinkingBubble } from '@/components/thinking-bubble'
+import { AgentSteps } from '@/components/agent-trace'
 import {
-  type ThinkingTrace,
+  type LiveToolStep,
+  formatDurationMs,
+  buildToolStepsFromEvents,
   extractThinkingSummary,
-  formatThinkingDuration,
 } from '@/lib/thinking-utils'
 import { api } from '@/api/client'
-import type { Message, Run } from '@/types/api'
+import type { Message, Run, RunEvent } from '@/types/api'
+
+/** Persisted steps for a completed run (survives message finalization) */
+interface PersistedRunSteps {
+  toolSteps: LiveToolStep[]
+  thinkingSummary?: string
+  thinkingDurationMs?: number
+}
 
 export function PlaygroundPage() {
   const [inputValue, setInputValue] = useState('')
@@ -22,7 +31,20 @@ export function PlaygroundPage() {
   const [currentRun, setCurrentRun] = useState<Run | null>(null)
   const [streamingContent, setStreamingContent] = useState('')
   const [isStreaming, setIsStreaming] = useState(false)
-  const [thinkingTraces, setThinkingTraces] = useState<ThinkingTrace[]>([])
+
+  // --- Live streaming state ---
+  const [thinkingActive, setThinkingActive] = useState(false) // top-level spinner
+  const [isResponding, setIsResponding] = useState(false) // "Composing response..."
+  const [liveSteps, setLiveSteps] = useState<LiveToolStep[]>([]) // per-tool cards
+  const [liveThinking, setLiveThinking] = useState<{
+    summary: string
+    durationMs?: number
+    done: boolean
+  } | null>(null)
+
+  // --- Persisted state (survives finalization) ---
+  const [messageSteps, setMessageSteps] = useState<Map<string, PersistedRunSteps>>(new Map())
+
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const eventSourceRef = useRef<EventSource | null>(null)
 
@@ -58,10 +80,46 @@ export function PlaygroundPage() {
     }
   }, [threadMessages])
 
+  // Load persisted steps from DB for messages with run_id metadata
+  useEffect(() => {
+    const loadSteps = async () => {
+      for (const msg of messages) {
+        if (msg.role !== 'assistant') continue
+        const runId = msg.metadata?.run_id as string | undefined
+        if (!runId || messageSteps.has(runId)) continue
+        try {
+          const details = await api.runs.details(runId)
+          if (details?.events?.length) {
+            const toolSteps = buildToolStepsFromEvents(details.events)
+            // Extract thinking info from run.thinking events
+            const thinkingEvents = details.events.filter((e: RunEvent) => e.type === 'run.thinking')
+            const persisted: PersistedRunSteps = { toolSteps }
+            if (thinkingEvents.length > 0) {
+              // Use the last thinking event that has no tools (pure reasoning)
+              const pureThinking = thinkingEvents.find(
+                (e: RunEvent) => (e.data?.summary as string) === 'Thinking'
+              )
+              if (pureThinking) {
+                persisted.thinkingSummary = (pureThinking.data?.summary as string) || 'Thinking'
+                persisted.thinkingDurationMs = pureThinking.data?.duration_ms as number | undefined
+              }
+            }
+            if (toolSteps.length > 0 || persisted.thinkingSummary) {
+              setMessageSteps((prev) => new Map(prev).set(runId, persisted))
+            }
+          }
+        } catch {
+          // Run details not available — skip silently
+        }
+      }
+    }
+    loadSteps()
+  }, [messages]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // Scroll to bottom when messages change
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, streamingContent])
+  }, [messages, streamingContent, liveSteps, thinkingActive])
 
   // Auto-resize textarea
   useEffect(() => {
@@ -81,6 +139,38 @@ export function PlaygroundPage() {
     }
   }, [])
 
+  // Reconnect to an active run on page load
+  useEffect(() => {
+    if (!mainThread?.id || isStreaming) return
+    let cancelled = false
+
+    const reconnect = async () => {
+      try {
+        const runs = await api.runs.list({
+          thread_id: mainThread.id,
+          status: 'running',
+          limit: 1,
+        })
+        const activeRun =
+          runs?.[0] ??
+          (await api.runs.list({ thread_id: mainThread.id, status: 'queued', limit: 1 }))?.[0]
+
+        if (!activeRun || cancelled) return
+
+        setCurrentRun(activeRun)
+        setIsStreaming(true)
+        resetLiveState()
+        connectToRunStream(activeRun.id)
+      } catch {
+        // API not available — skip silently
+      }
+    }
+    reconnect()
+    return () => {
+      cancelled = true
+    }
+  }, [mainThread?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // Cancel run mutation
   const cancelMutation = useMutation({
     mutationFn: api.runs.cancel,
@@ -89,7 +179,6 @@ export function PlaygroundPage() {
         eventSourceRef.current.close()
         eventSourceRef.current = null
       }
-      // Optimistically show partial message immediately
       if (streamingContent && mainThread) {
         setMessages((prev) => [
           ...prev,
@@ -107,30 +196,302 @@ export function PlaygroundPage() {
       setCurrentRun(null)
       setIsStreaming(false)
       setStreamingContent('')
-      setThinkingTraces([])
-      // Refetch after a delay to get the real message from backend
+      resetLiveState()
       setTimeout(() => refetchMessages(), 500)
     },
   })
 
   const getApiKey = () => import.meta.env.VITE_API_KEY || localStorage.getItem('apiKey') || ''
 
+  const resetLiveState = () => {
+    setThinkingActive(false)
+    setIsResponding(false)
+    setLiveSteps([])
+    setLiveThinking(null)
+  }
+
+  // ------------------------------------------------------------------
+  // Shared SSE connection
+  // ------------------------------------------------------------------
+  const connectToRunStream = (runId: string) => {
+    if (eventSourceRef.current) {
+      eventSourceRef.current.close()
+    }
+
+    const eventSource = new EventSource(
+      `/api/v1/runs/${runId}/events?api_key=${encodeURIComponent(getApiKey())}`
+    )
+    eventSourceRef.current = eventSource
+
+    let fullContent = ''
+
+    // Thinking started — show spinner
+    eventSource.addEventListener('run.thinking_started', () => {
+      setThinkingActive(true)
+    })
+
+    // Thinking completed — update chip (for reasoning models without tools)
+    eventSource.addEventListener('run.thinking', (event) => {
+      try {
+        const parsed = JSON.parse(event.data) as {
+          summary: string
+          duration_ms?: number
+        }
+        setThinkingActive(false)
+        setLiveThinking({
+          summary: parsed.summary || 'Thinking',
+          durationMs: parsed.duration_ms,
+          done: true,
+        })
+      } catch (err) {
+        console.error('Error parsing run.thinking event:', err)
+      }
+    })
+
+    // Tool started — add card
+    eventSource.addEventListener('tool.started', (event) => {
+      try {
+        const parsed = JSON.parse(event.data) as {
+          name: string
+          arguments: string
+          tool_call_id: string
+        }
+        setThinkingActive(false) // tool card replaces spinner
+        setLiveSteps((prev) => [
+          ...prev,
+          {
+            toolCallId: parsed.tool_call_id,
+            name: parsed.name,
+            args: (() => {
+              try {
+                return JSON.parse(parsed.arguments) as Record<string, unknown>
+              } catch {
+                return {}
+              }
+            })(),
+            status: 'running',
+            startTime: Date.now(),
+          },
+        ])
+      } catch (err) {
+        console.error('Error parsing tool.started event:', err)
+      }
+    })
+
+    // Tool finished — update card
+    eventSource.addEventListener('tool.finished', (event) => {
+      try {
+        const parsed = JSON.parse(event.data) as {
+          name: string
+          tool_call_id: string
+          result: Record<string, unknown>
+          duration_ms?: number
+        }
+        setLiveSteps((prev) =>
+          prev.map((step) =>
+            step.toolCallId === parsed.tool_call_id
+              ? {
+                  ...step,
+                  result: parsed.result,
+                  status: parsed.result?.status === 'error' ? 'done_error' : 'done_ok',
+                  durationMs: parsed.duration_ms,
+                  endTime: Date.now(),
+                }
+              : step
+          )
+        )
+      } catch (err) {
+        console.error('Error parsing tool.finished event:', err)
+      }
+    })
+
+    // Run responding — close spinner, show "Composing response..."
+    eventSource.addEventListener('run.responding', () => {
+      setThinkingActive(false)
+      setIsResponding(true)
+    })
+
+    // Content tokens
+    eventSource.addEventListener('assistant.token', (event) => {
+      try {
+        const eventData = JSON.parse(event.data)
+        const token = eventData.token || ''
+        fullContent += token
+        setStreamingContent(fullContent)
+        setIsResponding(false) // first token closes "Composing..."
+      } catch (err) {
+        console.error('Error parsing token event:', err)
+      }
+    })
+
+    // Helper: save state + finalize
+    const finalizeRun = () => {
+      eventSource.close()
+      eventSourceRef.current = null
+
+      // Persist live steps for this run
+      setLiveSteps((prev) => {
+        const completedSteps = prev.filter((s) => s.status !== 'running')
+        if (completedSteps.length > 0) {
+          setMessageSteps((m) => {
+            const persisted: PersistedRunSteps = { toolSteps: completedSteps }
+            return new Map(m).set(runId, persisted)
+          })
+        }
+        return []
+      })
+      setLiveThinking((prev) => {
+        if (prev?.done) {
+          setMessageSteps((m) => {
+            const existing = m.get(runId)
+            const updated: PersistedRunSteps = {
+              toolSteps: existing?.toolSteps ?? [],
+              thinkingSummary: prev.summary,
+              thinkingDurationMs: prev.durationMs,
+            }
+            return new Map(m).set(runId, updated)
+          })
+        }
+        return null
+      })
+    }
+
+    // Completion events
+    eventSource.addEventListener('assistant.completed', () => {
+      finalizeRun()
+      if (fullContent && mainThread) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `completed-${Date.now()}`,
+            thread_id: mainThread.id,
+            role: 'assistant',
+            content: fullContent,
+            status: 'completed',
+            created_at: new Date().toISOString(),
+            metadata: { run_id: runId },
+          },
+        ])
+      }
+      setIsStreaming(false)
+      setCurrentRun(null)
+      setStreamingContent('')
+      setIsResponding(false)
+      setTimeout(() => refetchMessages(), 500)
+    })
+
+    eventSource.addEventListener('run.completed', () => {
+      finalizeRun()
+      if (fullContent && mainThread) {
+        setMessages((prev) => {
+          const hasTemp = prev.some((m) => m.id.startsWith('completed-'))
+          if (hasTemp) return prev
+          return [
+            ...prev,
+            {
+              id: `completed-${Date.now()}`,
+              thread_id: mainThread.id,
+              role: 'assistant',
+              content: fullContent,
+              status: 'completed',
+              created_at: new Date().toISOString(),
+              metadata: { run_id: runId },
+            },
+          ]
+        })
+      }
+      setIsStreaming(false)
+      setCurrentRun(null)
+      setStreamingContent('')
+      setIsResponding(false)
+      setTimeout(() => refetchMessages(), 500)
+    })
+
+    // Error events
+    eventSource.addEventListener('run.failed', (event) => {
+      eventSource.close()
+      eventSourceRef.current = null
+      setIsStreaming(false)
+      setCurrentRun(null)
+      setStreamingContent('')
+      resetLiveState()
+      try {
+        const eventData = JSON.parse(event.data)
+        const errorMsg = eventData.error || 'Unknown error'
+        if (mainThread) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `error-${Date.now()}`,
+              thread_id: mainThread.id,
+              role: 'assistant',
+              content: `Error: ${errorMsg}`,
+              status: 'completed',
+              created_at: new Date().toISOString(),
+              metadata: null,
+            },
+          ])
+        }
+      } catch (err) {
+        console.error('Error parsing error event:', err)
+      }
+    })
+
+    eventSource.addEventListener('error', (event) => {
+      eventSource.close()
+      eventSourceRef.current = null
+      setIsStreaming(false)
+      setCurrentRun(null)
+      setStreamingContent('')
+      resetLiveState()
+      try {
+        const eventData = JSON.parse((event as MessageEvent).data || '{}')
+        const errorMsg = eventData.error || 'Connection error'
+        if (mainThread) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `error-${Date.now()}`,
+              thread_id: mainThread.id,
+              role: 'assistant',
+              content: `Error: ${errorMsg}`,
+              status: 'completed',
+              created_at: new Date().toISOString(),
+              metadata: null,
+            },
+          ])
+        }
+      } catch {
+        refetchMessages()
+      }
+    })
+
+    eventSource.onerror = () => {
+      if (eventSourceRef.current === eventSource) {
+        eventSource.close()
+        eventSourceRef.current = null
+        setIsStreaming(false)
+        setCurrentRun(null)
+        setStreamingContent('')
+        resetLiveState()
+        refetchMessages()
+      }
+    }
+  }
+
   // Send message and handle streaming
   const sendMessage = async () => {
     if (!inputValue.trim() || !mainThread?.id) return
 
     const messageContent = inputValue.trim()
-
-    // Clear input immediately for better UX
     setInputValue('')
 
-    // If there's an ongoing run, cancel it first (backend saves partial content)
+    // Cancel ongoing run if any
     if (currentRun && (currentRun.status === 'queued' || currentRun.status === 'running')) {
       if (eventSourceRef.current) {
         eventSourceRef.current.close()
         eventSourceRef.current = null
       }
-      // Optimistically show partial message immediately
       if (streamingContent && mainThread) {
         setMessages((prev) => [
           ...prev,
@@ -166,10 +527,9 @@ export function PlaygroundPage() {
     setMessages((prev) => [...prev, tempMessage])
     setStreamingContent('')
     setIsStreaming(true)
-    setThinkingTraces([])
+    resetLiveState()
 
     try {
-      // Create the message via API
       const response = await fetch(`/api/v1/threads/${mainThread.id}/messages`, {
         method: 'POST',
         headers: {
@@ -186,223 +546,12 @@ export function PlaygroundPage() {
 
       const data = await response.json()
       setCurrentRun(data.run)
-
-      // Update user message with real data
       setMessages((prev) => prev.map((m) => (m.id === tempMessage.id ? data.message : m)))
-
-      // Connect to SSE stream for the run
-      const eventSource = new EventSource(
-        `/api/v1/runs/${data.run.id}/events?api_key=${encodeURIComponent(getApiKey())}`
-      )
-      eventSourceRef.current = eventSource
-
-      let fullContent = ''
-
-      // Listen for thinking step summaries (sentence-level, not per-token)
-      eventSource.addEventListener('run.thinking_step', (event) => {
-        try {
-          const { summary } = JSON.parse(event.data) as { summary: string }
-          setThinkingTraces((prev) => {
-            const last = prev[prev.length - 1]
-            if (!last || last.done) {
-              // Start a new trace slot on first step
-              return [
-                ...prev,
-                {
-                  index: prev.length,
-                  content: summary,
-                  done: false,
-                  expanded: false,
-                  startTime: Date.now(),
-                },
-              ]
-            }
-            // Update the current trace's display text with the latest step
-            return [...prev.slice(0, -1), { ...last, content: summary }]
-          })
-        } catch (err) {
-          console.error('Error parsing thinking_step event:', err)
-        }
-      })
-
-      // Listen for thinking completion (durable — mark done, collapse)
-      eventSource.addEventListener('run.thinking', (event) => {
-        try {
-          const { content, index } = JSON.parse(event.data) as { content: string; index: number }
-          setThinkingTraces((prev) => {
-            const updated = [...prev]
-            if (updated[index]) {
-              updated[index] = {
-                ...updated[index],
-                content: updated[index].content, // Keep the last step summary as display text
-                trace: content, // Full trace available on expand
-                done: true,
-                expanded: false,
-                endTime: Date.now(),
-              }
-            } else {
-              // Safety: run.thinking arrived without prior thinking_step events
-              updated[index] = {
-                index,
-                content: extractThinkingSummary(content),
-                trace: content,
-                done: true,
-                expanded: false,
-                startTime: Date.now(),
-                endTime: Date.now(),
-              }
-            }
-            return updated
-          })
-        } catch (err) {
-          console.error('Error parsing thinking event:', err)
-        }
-      })
-
-      // Listen for content tokens
-      eventSource.addEventListener('assistant.token', (event) => {
-        try {
-          const eventData = JSON.parse(event.data)
-          const token = eventData.token || ''
-          fullContent += token
-          setStreamingContent(fullContent)
-        } catch (err) {
-          console.error('Error parsing token event:', err)
-        }
-      })
-
-      // Listen for completion events
-      eventSource.addEventListener('assistant.completed', () => {
-        eventSource.close()
-        eventSourceRef.current = null
-        // Optimistically show completed message
-        if (fullContent && mainThread) {
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: `completed-${Date.now()}`,
-              thread_id: mainThread.id,
-              role: 'assistant',
-              content: fullContent,
-              status: 'completed',
-              created_at: new Date().toISOString(),
-              metadata: null,
-            },
-          ])
-        }
-        setIsStreaming(false)
-        setCurrentRun(null)
-        setStreamingContent('')
-        // NOTE: thinkingTraces intentionally NOT cleared — traces persist above the completed message
-        // Refetch to sync with real data
-        setTimeout(() => refetchMessages(), 500)
-      })
-
-      eventSource.addEventListener('run.completed', () => {
-        eventSource.close()
-        eventSourceRef.current = null
-        // Optimistically show completed message if not already shown
-        if (fullContent && mainThread) {
-          setMessages((prev) => {
-            // Check if we already added this message
-            const hasTemp = prev.some((m) => m.id.startsWith('completed-'))
-            if (hasTemp) return prev
-            return [
-              ...prev,
-              {
-                id: `completed-${Date.now()}`,
-                thread_id: mainThread.id,
-                role: 'assistant',
-                content: fullContent,
-                status: 'completed',
-                created_at: new Date().toISOString(),
-                metadata: null,
-              },
-            ]
-          })
-        }
-        setIsStreaming(false)
-        setCurrentRun(null)
-        setStreamingContent('')
-        // NOTE: thinkingTraces intentionally NOT cleared — traces persist above the completed message
-        // Refetch to sync with real data
-        setTimeout(() => refetchMessages(), 500)
-      })
-
-      // Listen for error events
-      eventSource.addEventListener('run.failed', (event) => {
-        eventSource.close()
-        eventSourceRef.current = null
-        setIsStreaming(false)
-        setCurrentRun(null)
-        setStreamingContent('')
-        setThinkingTraces([])
-        try {
-          const eventData = JSON.parse(event.data)
-          const errorMsg = eventData.error || 'Unknown error'
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: `error-${Date.now()}`,
-              thread_id: mainThread.id,
-              role: 'assistant',
-              content: `Error: ${errorMsg}`,
-              status: 'completed',
-              created_at: new Date().toISOString(),
-              metadata: null,
-            },
-          ])
-        } catch (err) {
-          console.error('Error parsing error event:', err)
-        }
-      })
-
-      eventSource.addEventListener('error', (event) => {
-        eventSource.close()
-        eventSourceRef.current = null
-        setIsStreaming(false)
-        setCurrentRun(null)
-        setStreamingContent('')
-        setThinkingTraces([])
-        try {
-          const eventData = JSON.parse((event as MessageEvent).data || '{}')
-          const errorMsg = eventData.error || 'Connection error'
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: `error-${Date.now()}`,
-              thread_id: mainThread.id,
-              role: 'assistant',
-              content: `Error: ${errorMsg}`,
-              status: 'completed',
-              created_at: new Date().toISOString(),
-              metadata: null,
-            },
-          ])
-        } catch {
-          // Connection closed, just refetch
-          refetchMessages()
-        }
-      })
-
-      // Generic error handler (connection issues)
-      eventSource.onerror = () => {
-        // Only handle if still streaming (not already closed)
-        if (eventSourceRef.current === eventSource) {
-          eventSource.close()
-          eventSourceRef.current = null
-          setIsStreaming(false)
-          setCurrentRun(null)
-          setStreamingContent('')
-          setThinkingTraces([])
-          refetchMessages()
-        }
-      }
+      connectToRunStream(data.run.id)
     } catch (error) {
       console.error('Error sending message:', error)
       setIsStreaming(false)
       setCurrentRun(null)
-      // Remove the temp message and show error
       setMessages((prev) => [
         ...prev.filter((m) => m.id !== tempMessage.id),
         {
@@ -431,7 +580,6 @@ export function PlaygroundPage() {
     }
   }
 
-  // Show stop button when streaming AND input is empty
   const showStopButton = isStreaming && !inputValue.trim()
 
   if (usersLoading) {
@@ -462,7 +610,6 @@ export function PlaygroundPage() {
           <p className="text-muted-foreground">Test chat as admin</p>
         </div>
 
-        {/* Admin indicator */}
         <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2">
           <Shield className="h-4 w-4 text-primary" />
           <span className="text-sm font-medium">{adminUser.display_name || adminUser.email}</span>
@@ -492,65 +639,106 @@ export function PlaygroundPage() {
             </div>
           ) : (
             <>
-              {messages.map((message) => (
-                <div
-                  key={message.id}
-                  className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                >
-                  <div
-                    className={`max-w-[80%] rounded-lg px-4 py-2 ${
-                      message.role === 'user' ? 'bg-primary text-primary-foreground' : 'bg-muted'
-                    } ${message.status === 'partial' ? 'opacity-70 border-l-2 border-amber-500' : ''}`}
-                  >
-                    <div
-                      className={`prose prose-sm max-w-none ${message.status === 'partial' ? 'italic' : ''} ${
-                        message.role === 'user'
-                          ? '[&>*]:text-primary-foreground'
-                          : 'dark:prose-invert'
-                      }`}
-                    >
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
-                    </div>
-                    <p
-                      className={`mt-1 text-xs ${message.role === 'user' ? 'text-primary-foreground/60' : 'text-muted-foreground'}`}
-                    >
-                      {new Date(message.created_at).toLocaleTimeString()}
-                      {message.status === 'partial' && ' (interrupted)'}
-                    </p>
-                  </div>
-                </div>
-              ))}
+              {messages.map((message) => {
+                const runId = message.metadata?.run_id as string | undefined
+                const persisted = runId ? messageSteps.get(runId) : undefined
 
-              {/* Thinking traces — above the response bubble */}
-              {thinkingTraces.length > 0 && (
+                return (
+                  <div key={message.id}>
+                    {/* Persisted thinking + tool steps above assistant messages */}
+                    {message.role === 'assistant' && persisted && (
+                      <div className="flex justify-start mb-1">
+                        <div className="max-w-[80%] space-y-1 px-1">
+                          {persisted.thinkingSummary && (
+                            <ThinkingBubble
+                              summary={persisted.thinkingSummary}
+                              isDone={true}
+                              durationLabel={formatDurationMs(persisted.thinkingDurationMs)}
+                            />
+                          )}
+                          {persisted.toolSteps.length > 0 && (
+                            <AgentSteps steps={persisted.toolSteps} collapsed />
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Message bubble */}
+                    <div
+                      className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                    >
+                      <div
+                        className={`max-w-[80%] rounded-lg px-4 py-2 ${
+                          message.role === 'user'
+                            ? 'bg-primary text-primary-foreground'
+                            : 'bg-muted'
+                        } ${message.status === 'partial' ? 'opacity-70 border-l-2 border-amber-500' : ''}`}
+                      >
+                        <div
+                          className={`prose prose-sm max-w-none ${message.status === 'partial' ? 'italic' : ''} ${
+                            message.role === 'user'
+                              ? '[&>*]:text-primary-foreground'
+                              : 'dark:prose-invert'
+                          }`}
+                        >
+                          <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                            {message.content}
+                          </ReactMarkdown>
+                        </div>
+                        <p
+                          className={`mt-1 text-xs ${message.role === 'user' ? 'text-primary-foreground/60' : 'text-muted-foreground'}`}
+                        >
+                          {new Date(message.created_at).toLocaleTimeString()}
+                          {message.status === 'partial' && ' (interrupted)'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+
+              {/* Live thinking bubble — reasoning model thinking (before any tool or response) */}
+              {liveThinking?.done && (
                 <div className="flex justify-start">
                   <div className="max-w-[80%] space-y-1 px-1">
-                    {thinkingTraces.map((trace) => (
-                      <ThinkingBubble
-                        key={trace.index}
-                        summary={
-                          trace.done
-                            ? extractThinkingSummary(trace.trace ?? trace.content)
-                            : trace.content
-                        }
-                        trace={trace.trace}
-                        isDone={trace.done}
-                        durationLabel={formatThinkingDuration(trace.startTime, trace.endTime)}
-                        expanded={trace.expanded}
-                        onToggle={() =>
-                          setThinkingTraces((prev) =>
-                            prev.map((t) =>
-                              t.index === trace.index ? { ...t, expanded: !t.expanded } : t
-                            )
-                          )
-                        }
-                      />
-                    ))}
+                    <ThinkingBubble
+                      summary={liveThinking.summary}
+                      isDone={true}
+                      durationLabel={formatDurationMs(liveThinking.durationMs)}
+                    />
                   </div>
                 </div>
               )}
 
-              {/* Response bubble */}
+              {/* Top-level thinking spinner — before first tool card */}
+              {thinkingActive && (
+                <div className="flex justify-start">
+                  <div className="max-w-[80%] px-1">
+                    <ThinkingBubble summary="Reasoning..." isDone={false} />
+                  </div>
+                </div>
+              )}
+
+              {/* Individual tool step cards */}
+              {liveSteps.length > 0 && (
+                <div className="flex justify-start">
+                  <div className="max-w-[80%] px-1">
+                    <AgentSteps steps={liveSteps} />
+                  </div>
+                </div>
+              )}
+
+              {/* "Composing response..." indicator */}
+              {isResponding && !streamingContent && (
+                <div className="flex justify-start">
+                  <div className="max-w-[80%] px-1 text-xs text-muted-foreground/60 flex items-center gap-1.5">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    <span>Composing response...</span>
+                  </div>
+                </div>
+              )}
+
+              {/* Streaming response bubble */}
               {streamingContent && (
                 <div className="flex justify-start">
                   <div className="max-w-[80%] rounded-lg px-4 py-3 bg-muted">
@@ -564,14 +752,19 @@ export function PlaygroundPage() {
                 </div>
               )}
 
-              {/* Initial spinner — waiting for very first token */}
-              {isStreaming && thinkingTraces.length === 0 && !streamingContent && (
-                <div className="flex justify-start">
-                  <div className="rounded-lg px-4 py-2 bg-muted">
-                    <Loader2 className="h-4 w-4 animate-spin" />
+              {/* Initial spinner — waiting for very first event */}
+              {isStreaming &&
+                !thinkingActive &&
+                !liveThinking &&
+                liveSteps.length === 0 &&
+                !isResponding &&
+                !streamingContent && (
+                  <div className="flex justify-start">
+                    <div className="rounded-lg px-4 py-2 bg-muted">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
               <div ref={messagesEndRef} />
             </>
