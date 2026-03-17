@@ -9,7 +9,7 @@ from app.core.logging import get_logger
 from app.db.session import get_engine
 from app.schemas import HealthResponse, LLMHealthResponse
 from app.services.llm import get_provider
-from app.services.llm.base import LocalModelUnavailable
+from app.services.llm.base import LocalModelUnavailable, OpenAIProviderError
 from app.services.llm.selector import get_fallback_provider, get_stub_provider
 from app.services.redis.client import get_redis
 
@@ -47,7 +47,7 @@ async def check_llm_health() -> LLMHealthResponse:
             status="ok",
         )
 
-    except LocalModelUnavailable as e:
+    except (LocalModelUnavailable, OpenAIProviderError) as e:
         logger.warning("llm_health_check_failed", provider=provider.name, error=str(e))
 
         # Check if we have a fallback
@@ -69,8 +69,12 @@ async def check_llm_health() -> LLMHealthResponse:
                     configured=configured,
                     status="fallback",
                 )
-            except Exception:
-                pass
+            except Exception as fallback_err:
+                logger.warning(
+                    "llm_health_check_fallback_failed",
+                    fallback_provider=fallback.name,
+                    error=str(fallback_err),
+                )
 
         # Fall back to stub
         return LLMHealthResponse(
