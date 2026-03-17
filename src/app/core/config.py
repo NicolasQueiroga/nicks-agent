@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     local_llm_base_url: str | None = Field(default=None)
     local_llm_model: str = Field(default="llama3.2")
     local_llm_timeout: int = Field(default=60)
+    local_llm_thinking: bool = Field(default=True)  # Enable reasoning mode (Qwen3 <think> blocks)
+    local_llm_model_family: str | None = Field(
+        default=None
+    )  # e.g. "qwen3" — scopes chat_template_kwargs
 
     # LLM - OpenAI (Fallback)
     openai_api_key: str | None = Field(default=None)
