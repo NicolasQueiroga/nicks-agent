@@ -607,7 +607,7 @@ export function PlaygroundPage() {
         }
       }
     },
-    [mainThread, pushStep, completeStep, resetLiveState, refetchMessages] // eslint-disable-line react-hooks/exhaustive-deps
+    [mainThread, pushStep, completeStep, resetLiveState, refetchMessages]
   )
 
   const sendMessage = async () => {

@@ -23,7 +23,6 @@ import {
 import { cn } from '@/lib/utils'
 import {
   type ReasoningStep,
-  type Tone,
   TIMING,
   resolveTickerText,
   formatDurationMs,
@@ -56,8 +55,6 @@ function ExpandedStepRow({ step }: ExpandedStepRowProps) {
   const hasTool = !!step.tool
 
   const displayText = isError && step.failedText ? step.failedText : step.text
-
-  const ToolIcon = step.tool ? getToolIcon(step.tool.name) : null
 
   return (
     <div className="text-xs">
@@ -101,7 +98,11 @@ function ExpandedStepRow({ step }: ExpandedStepRowProps) {
             onClick={() => setToolExpanded((p) => !p)}
             className="flex items-center gap-1 text-[11px] text-muted-foreground/35 hover:text-muted-foreground/60 transition-colors"
           >
-            {ToolIcon && <ToolIcon className="h-2.5 w-2.5 shrink-0" />}
+            {step.tool &&
+              (() => {
+                const Icon = getToolIcon(step.tool.name)
+                return <Icon className="h-2.5 w-2.5 shrink-0" />
+              })()}
             <ChevronRight
               className={cn(
                 'h-2.5 w-2.5 shrink-0 transition-transform duration-150',
@@ -142,16 +143,12 @@ function ExpandedStepRow({ step }: ExpandedStepRowProps) {
 interface ReasoningTickerProps {
   steps: ReasoningStep[]
   isActive: boolean
-  tone?: Tone
+  // tone is reserved for future natural-language vocab switching
+  // tone?: Tone
   className?: string
 }
 
-export function ReasoningTicker({
-  steps,
-  isActive,
-  tone = 'system',
-  className,
-}: ReasoningTickerProps) {
+export function ReasoningTicker({ steps, isActive, className }: ReasoningTickerProps) {
   const [isExpanded, setIsExpanded] = useState(false)
   const isTransitioningRef = useRef(false)
   const pendingToggleRef = useRef(false)
