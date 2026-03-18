@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useCallback } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import { Send, Square, Loader2, Bot, Shield } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
@@ -6,22 +6,65 @@ import remarkGfm from 'remark-gfm'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { ThinkingBubble } from '@/components/thinking-bubble'
-import { AgentSteps } from '@/components/agent-trace'
+import { ReasoningTicker } from '@/components/reasoning-ticker'
 import {
-  type LiveToolStep,
-  formatDurationMs,
-  buildToolStepsFromEvents,
-  extractThinkingSummary,
+  type ReasoningStep,
+  TIMING,
+  resolveLabel,
+  buildReasoningStepsFromEvents,
 } from '@/lib/thinking-utils'
 import { api } from '@/api/client'
 import type { Message, Run, RunEvent } from '@/types/api'
 
-/** Persisted steps for a completed run (survives message finalization) */
+/** Persisted reasoning steps for a completed run (survives message finalization) */
 interface PersistedRunSteps {
-  toolSteps: LiveToolStep[]
-  thinkingSummary?: string
-  thinkingDurationMs?: number
+  steps: ReasoningStep[]
+  events: RunEvent[] // raw events preserved for replay fidelity
+}
+
+// ---------------------------------------------------------------------------
+// Step timing queue — enforces MIN_STEP_DURATION and POST_COMPLETE_PAUSE
+// ---------------------------------------------------------------------------
+
+type QueuedUpdate = { fn: () => void; delayMs: number }
+
+function makeStepQueue() {
+  const queue: QueuedUpdate[] = []
+  let processing = false
+  // Epoch: incremented on flush. Captured in each drain call so in-flight
+  // setTimeout closures are invalidated even after the array is cleared.
+  let epoch = 0
+
+  function drain(queueEpoch: number) {
+    if (queueEpoch !== epoch) {
+      processing = false
+      return
+    }
+    const next = queue.shift()
+    if (!next) {
+      processing = false
+      return
+    }
+    processing = true
+    setTimeout(() => {
+      // Guard: only execute if this drain cycle is still current
+      if (queueEpoch === epoch) next.fn()
+      drain(queueEpoch)
+    }, next.delayMs)
+  }
+
+  function enqueue(fn: () => void, delayMs = 0) {
+    queue.push({ fn, delayMs })
+    if (!processing) drain(epoch)
+  }
+
+  function flush() {
+    epoch++ // invalidates all in-flight setTimeout closures
+    queue.length = 0
+    processing = false
+  }
+
+  return { enqueue, flush }
 }
 
 export function PlaygroundPage() {
@@ -32,32 +75,31 @@ export function PlaygroundPage() {
   const [streamingContent, setStreamingContent] = useState('')
   const [isStreaming, setIsStreaming] = useState(false)
 
-  // --- Live streaming state ---
-  const [thinkingActive, setThinkingActive] = useState(false) // top-level spinner
-  const [isResponding, setIsResponding] = useState(false) // "Composing response..."
-  const [liveSteps, setLiveSteps] = useState<LiveToolStep[]>([]) // per-tool cards
-  const [liveThinking, setLiveThinking] = useState<{
-    summary: string
-    durationMs?: number
-    done: boolean
-  } | null>(null)
+  // --- Unified live reasoning steps ---
+  const [liveSteps, setLiveSteps] = useState<ReasoningStep[]>([])
 
   // --- Persisted state (survives finalization) ---
   const [messageSteps, setMessageSteps] = useState<Map<string, PersistedRunSteps>>(new Map())
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const eventSourceRef = useRef<EventSource | null>(null)
+  const highestSeqRef = useRef(0) // forward-only gate
+  const stepQueue = useRef(makeStepQueue())
+  // Track step start times for MIN_STEP_DURATION enforcement
+  const stepStartTimes = useRef<Map<string, number>>(new Map())
+  // Counter for synthetic step IDs
+  const thinkingCountRef = useRef(0)
+  const respondingPushedRef = useRef(false)
+  const respondingDoneRef = useRef(false)
 
-  // Fetch users and find the admin user (current logged-in user)
+  // Fetch users and find the admin user
   const { data: users, isLoading: usersLoading } = useQuery({
     queryKey: ['users', 'all'],
     queryFn: api.users.listAll,
   })
 
-  // Get the admin user
   const adminUser = users?.find((u) => u.is_admin && u.is_active)
 
-  // Fetch admin user's main thread
   const { data: threads } = useQuery({
     queryKey: ['threads', adminUser?.id],
     queryFn: () => api.threads.list({ user_id: adminUser!.id, limit: 1 }),
@@ -66,21 +108,17 @@ export function PlaygroundPage() {
 
   const mainThread = threads?.find((t) => t.is_main) || threads?.[0]
 
-  // Fetch messages when thread changes
   const { data: threadMessages, refetch: refetchMessages } = useQuery({
     queryKey: ['messages', mainThread?.id],
     queryFn: () => api.messages.list(mainThread!.id, 100),
     enabled: !!mainThread?.id,
   })
 
-  // Update messages when thread messages load
   useEffect(() => {
-    if (threadMessages) {
-      setMessages(threadMessages)
-    }
+    if (threadMessages) setMessages(threadMessages)
   }, [threadMessages])
 
-  // Load persisted steps from DB for messages with run_id metadata
+  // Load persisted reasoning steps from DB for past assistant messages
   useEffect(() => {
     const loadSteps = async () => {
       for (const msg of messages) {
@@ -90,22 +128,11 @@ export function PlaygroundPage() {
         try {
           const details = await api.runs.details(runId)
           if (details?.events?.length) {
-            const toolSteps = buildToolStepsFromEvents(details.events)
-            // Extract thinking info from run.thinking events
-            const thinkingEvents = details.events.filter((e: RunEvent) => e.type === 'run.thinking')
-            const persisted: PersistedRunSteps = { toolSteps }
-            if (thinkingEvents.length > 0) {
-              // Use the last thinking event that has no tools (pure reasoning)
-              const pureThinking = thinkingEvents.find(
-                (e: RunEvent) => (e.data?.summary as string) === 'Thinking'
+            const steps = buildReasoningStepsFromEvents(details.events)
+            if (steps.length > 0) {
+              setMessageSteps((prev) =>
+                new Map(prev).set(runId, { steps, events: details.events as RunEvent[] })
               )
-              if (pureThinking) {
-                persisted.thinkingSummary = (pureThinking.data?.summary as string) || 'Thinking'
-                persisted.thinkingDurationMs = pureThinking.data?.duration_ms as number | undefined
-              }
-            }
-            if (toolSteps.length > 0 || persisted.thinkingSummary) {
-              setMessageSteps((prev) => new Map(prev).set(runId, persisted))
             }
           }
         } catch {
@@ -116,12 +143,10 @@ export function PlaygroundPage() {
     loadSteps()
   }, [messages]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Scroll to bottom when messages change
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, streamingContent, liveSteps, thinkingActive])
+  }, [messages, streamingContent, liveSteps])
 
-  // Auto-resize textarea
   useEffect(() => {
     const textarea = textareaRef.current
     if (textarea) {
@@ -130,27 +155,20 @@ export function PlaygroundPage() {
     }
   }, [inputValue])
 
-  // Cleanup event source on unmount
   useEffect(() => {
     return () => {
-      if (eventSourceRef.current) {
-        eventSourceRef.current.close()
-      }
+      if (eventSourceRef.current) eventSourceRef.current.close()
     }
   }, [])
 
-  // Reconnect to an active run on page load
+  // Reconnect to active run on page load
   useEffect(() => {
     if (!mainThread?.id || isStreaming) return
     let cancelled = false
 
     const reconnect = async () => {
       try {
-        const runs = await api.runs.list({
-          thread_id: mainThread.id,
-          status: 'running',
-          limit: 1,
-        })
+        const runs = await api.runs.list({ thread_id: mainThread.id, status: 'running', limit: 1 })
         const activeRun =
           runs?.[0] ??
           (await api.runs.list({ thread_id: mainThread.id, status: 'queued', limit: 1 }))?.[0]
@@ -171,7 +189,6 @@ export function PlaygroundPage() {
     }
   }, [mainThread?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Cancel run mutation
   const cancelMutation = useMutation({
     mutationFn: api.runs.cancel,
     onSuccess: () => {
@@ -203,190 +220,278 @@ export function PlaygroundPage() {
 
   const getApiKey = () => import.meta.env.VITE_API_KEY || localStorage.getItem('apiKey') || ''
 
-  const resetLiveState = () => {
-    setThinkingActive(false)
-    setIsResponding(false)
+  const resetLiveState = useCallback(() => {
+    stepQueue.current.flush()
     setLiveSteps([])
-    setLiveThinking(null)
-  }
+    highestSeqRef.current = 0
+    thinkingCountRef.current = 0
+    respondingPushedRef.current = false
+    respondingDoneRef.current = false
+    stepStartTimes.current.clear()
+  }, [])
 
-  // ------------------------------------------------------------------
-  // Shared SSE connection
-  // ------------------------------------------------------------------
-  const connectToRunStream = (runId: string) => {
-    if (eventSourceRef.current) {
-      eventSourceRef.current.close()
-    }
-
-    const eventSource = new EventSource(
-      `/api/v1/runs/${runId}/events?api_key=${encodeURIComponent(getApiKey())}`
-    )
-    eventSourceRef.current = eventSource
-
-    let fullContent = ''
-
-    // Thinking started — show spinner
-    eventSource.addEventListener('run.thinking_started', () => {
-      setThinkingActive(true)
-    })
-
-    // Thinking completed — update chip (for reasoning models without tools)
-    eventSource.addEventListener('run.thinking', (event) => {
-      try {
-        const parsed = JSON.parse(event.data) as {
-          summary: string
-          duration_ms?: number
-        }
-        setThinkingActive(false)
-        setLiveThinking({
-          summary: parsed.summary || 'Thinking',
-          durationMs: parsed.duration_ms,
-          done: true,
-        })
-      } catch (err) {
-        console.error('Error parsing run.thinking event:', err)
-      }
-    })
-
-    // Tool started — add card
-    eventSource.addEventListener('tool.started', (event) => {
-      try {
-        const parsed = JSON.parse(event.data) as {
-          name: string
-          arguments: string
-          tool_call_id: string
-        }
-        setThinkingActive(false) // tool card replaces spinner
-        setLiveSteps((prev) => [
-          ...prev,
-          {
-            toolCallId: parsed.tool_call_id,
-            name: parsed.name,
-            args: (() => {
-              try {
-                return JSON.parse(parsed.arguments) as Record<string, unknown>
-              } catch {
-                return {}
-              }
-            })(),
-            status: 'running',
-            startTime: Date.now(),
-          },
-        ])
-      } catch (err) {
-        console.error('Error parsing tool.started event:', err)
-      }
-    })
-
-    // Tool finished — update card
-    eventSource.addEventListener('tool.finished', (event) => {
-      try {
-        const parsed = JSON.parse(event.data) as {
-          name: string
-          tool_call_id: string
-          result: Record<string, unknown>
-          duration_ms?: number
-        }
-        setLiveSteps((prev) =>
-          prev.map((step) =>
-            step.toolCallId === parsed.tool_call_id
-              ? {
-                  ...step,
-                  result: parsed.result,
-                  status: parsed.result?.status === 'error' ? 'done_error' : 'done_ok',
-                  durationMs: parsed.duration_ms,
-                  endTime: Date.now(),
-                }
-              : step
-          )
-        )
-      } catch (err) {
-        console.error('Error parsing tool.finished event:', err)
-      }
-    })
-
-    // Run responding — close spinner, show "Composing response..."
-    eventSource.addEventListener('run.responding', () => {
-      setThinkingActive(false)
-      setIsResponding(true)
-    })
-
-    // Content tokens
-    eventSource.addEventListener('assistant.token', (event) => {
-      try {
-        const eventData = JSON.parse(event.data)
-        const token = eventData.token || ''
-        fullContent += token
-        setStreamingContent(fullContent)
-        setIsResponding(false) // first token closes "Composing..."
-      } catch (err) {
-        console.error('Error parsing token event:', err)
-      }
-    })
-
-    // Helper: save state + finalize
-    const finalizeRun = () => {
-      eventSource.close()
-      eventSourceRef.current = null
-
-      // Persist live steps for this run
+  // Push a new active step (goes through queue for rhythm)
+  const pushStep = useCallback((step: ReasoningStep, delayMs = 0) => {
+    stepQueue.current.enqueue(() => {
       setLiveSteps((prev) => {
-        const completedSteps = prev.filter((s) => s.status !== 'running')
-        if (completedSteps.length > 0) {
-          setMessageSteps((m) => {
-            const persisted: PersistedRunSteps = { toolSteps: completedSteps }
-            return new Map(m).set(runId, persisted)
-          })
-        }
-        return []
+        const next = [...prev, step]
+        return next.length > 100 ? next.slice(-100) : next
       })
-      setLiveThinking((prev) => {
-        if (prev?.done) {
-          setMessageSteps((m) => {
-            const existing = m.get(runId)
-            const updated: PersistedRunSteps = {
-              toolSteps: existing?.toolSteps ?? [],
-              thinkingSummary: prev.summary,
-              thinkingDurationMs: prev.durationMs,
-            }
-            return new Map(m).set(runId, updated)
-          })
-        }
-        return null
-      })
-    }
+    }, delayMs)
+  }, [])
 
-    // Completion events
-    eventSource.addEventListener('assistant.completed', () => {
-      finalizeRun()
-      if (fullContent && mainThread) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `completed-${Date.now()}`,
-            thread_id: mainThread.id,
-            role: 'assistant',
-            content: fullContent,
-            status: 'completed',
-            created_at: new Date().toISOString(),
-            metadata: { run_id: runId },
-          },
-        ])
+  // Mark a step done by ID (goes through queue with min-duration enforcement)
+  const completeStep = useCallback(
+    (
+      id: string,
+      updates: Partial<Pick<ReasoningStep, 'status' | 'durationMs' | 'tool'>>,
+      remainingMs = 0
+    ) => {
+      stepQueue.current.enqueue(() => {
+        setLiveSteps((prev) => prev.map((s) => (s.id === id ? { ...s, ...updates } : s)))
+      }, remainingMs)
+    },
+    []
+  )
+
+  // ------------------------------------------------------------------
+  // SSE connection
+  // ------------------------------------------------------------------
+  const connectToRunStream = useCallback(
+    (runId: string) => {
+      if (eventSourceRef.current) eventSourceRef.current.close()
+
+      const eventSource = new EventSource(
+        `/api/v1/runs/${runId}/events?api_key=${encodeURIComponent(getApiKey())}`
+      )
+      eventSourceRef.current = eventSource
+
+      let fullContent = ''
+
+      // Forward-only gate: discard out-of-order events
+      function gate(seq: number, handler: () => void) {
+        if (seq <= highestSeqRef.current) {
+          if (import.meta.env.DEV) {
+            console.warn('[ReasoningTicker] Dropped out-of-order event', {
+              expected: `>${highestSeqRef.current}`,
+              got: seq,
+            })
+          }
+          return
+        }
+        highestSeqRef.current = seq
+        handler()
       }
-      setIsStreaming(false)
-      setCurrentRun(null)
-      setStreamingContent('')
-      setIsResponding(false)
-      setTimeout(() => refetchMessages(), 500)
-    })
 
-    eventSource.addEventListener('run.completed', () => {
-      finalizeRun()
-      if (fullContent && mainThread) {
-        setMessages((prev) => {
-          const hasTemp = prev.some((m) => m.id.startsWith('completed-'))
-          if (hasTemp) return prev
-          return [
+      // Anchor seq on run start (reconnect safety)
+      eventSource.addEventListener('run.started', (event) => {
+        try {
+          const parsed = JSON.parse(event.data) as { seq?: number }
+          if (parsed.seq != null) {
+            highestSeqRef.current = parsed.seq
+            setLiveSteps([])
+          }
+        } catch {
+          /* ignore */
+        }
+      })
+
+      // Thinking started — push synthetic __thinking step
+      eventSource.addEventListener('run.thinking_started', (event) => {
+        try {
+          const parsed = JSON.parse(event.data) as { seq?: number }
+          const seq = parsed.seq ?? highestSeqRef.current + 1
+          gate(seq, () => {
+            const id = `__thinking-${thinkingCountRef.current++}`
+            stepStartTimes.current.set(id, Date.now())
+            pushStep(
+              {
+                id,
+                text: 'Thinking…',
+                status: 'active',
+                startedAt: Date.now(),
+              },
+              TIMING.POST_COMPLETE_PAUSE_MS
+            )
+          })
+        } catch (err) {
+          console.error('Error parsing run.thinking_started:', err)
+        }
+      })
+
+      // Thinking completed — mark done with duration
+      eventSource.addEventListener('run.thinking', (event) => {
+        try {
+          const parsed = JSON.parse(event.data) as {
+            seq?: number
+            summary?: string
+            duration_ms?: number
+            iteration?: number
+          }
+          const seq = parsed.seq ?? highestSeqRef.current + 1
+          gate(seq, () => {
+            const id = `__thinking-${thinkingCountRef.current - 1}`
+            const startTime = stepStartTimes.current.get(id) ?? Date.now()
+            const elapsed = Date.now() - startTime
+            const remaining = Math.max(0, TIMING.MIN_STEP_DURATION_MS - elapsed)
+            completeStep(
+              id,
+              {
+                status: 'done',
+                durationMs: parsed.duration_ms,
+              },
+              remaining
+            )
+          })
+        } catch (err) {
+          console.error('Error parsing run.thinking:', err)
+        }
+      })
+
+      // Tool started — push active tool step
+      eventSource.addEventListener('tool.started', (event) => {
+        try {
+          const parsed = JSON.parse(event.data) as {
+            seq?: number
+            name: string
+            arguments: string
+            tool_call_id: string
+          }
+          const seq = parsed.seq ?? highestSeqRef.current + 1
+          gate(seq, () => {
+            let args: Record<string, unknown> = {}
+            try {
+              args = JSON.parse(parsed.arguments) as Record<string, unknown>
+            } catch {
+              /* ignore */
+            }
+            const label = resolveLabel(parsed.name)
+            const id = parsed.tool_call_id
+            stepStartTimes.current.set(id, Date.now())
+            pushStep(
+              {
+                id,
+                text: label.active,
+                failedText: label.failed,
+                status: 'active',
+                startedAt: Date.now(),
+                tool: { name: parsed.name, args },
+              },
+              TIMING.POST_COMPLETE_PAUSE_MS
+            )
+          })
+        } catch (err) {
+          console.error('Error parsing tool.started:', err)
+        }
+      })
+
+      // Tool finished — mark done with result + duration
+      eventSource.addEventListener('tool.finished', (event) => {
+        try {
+          const parsed = JSON.parse(event.data) as {
+            seq?: number
+            name: string
+            tool_call_id: string
+            result: Record<string, unknown>
+            duration_ms?: number
+          }
+          const seq = parsed.seq ?? highestSeqRef.current + 1
+          gate(seq, () => {
+            const id = parsed.tool_call_id
+            const startTime = stepStartTimes.current.get(id) ?? Date.now()
+            const elapsed = Date.now() - startTime
+            const isError = parsed.result?.status === 'error'
+            const remaining = Math.max(
+              0,
+              isError
+                ? Math.max(TIMING.MIN_STEP_DURATION_MS, TIMING.ERROR_PULSE_DURATION_MS) - elapsed
+                : TIMING.MIN_STEP_DURATION_MS - elapsed
+            )
+            const label = resolveLabel(parsed.name)
+            completeStep(
+              id,
+              {
+                status: isError ? 'done_error' : 'done',
+                durationMs: parsed.duration_ms,
+                tool: { name: parsed.name, args: {}, result: parsed.result },
+                // Update text to done/failed label
+                ...(isError && label.failed ? { text: label.failed } : { text: label.done }),
+              },
+              remaining
+            )
+          })
+        } catch (err) {
+          console.error('Error parsing tool.finished:', err)
+        }
+      })
+
+      // Run responding — push __responding step
+      eventSource.addEventListener('run.responding', (event) => {
+        try {
+          const parsed = JSON.parse(event.data) as { seq?: number }
+          const seq = parsed.seq ?? highestSeqRef.current + 1
+          gate(seq, () => {
+            if (respondingPushedRef.current) return
+            respondingPushedRef.current = true
+            pushStep(
+              {
+                id: '__responding',
+                text: 'Composing response…',
+                status: 'active',
+                startedAt: Date.now(),
+              },
+              TIMING.POST_COMPLETE_PAUSE_MS
+            )
+          })
+        } catch (err) {
+          console.error('Error parsing run.responding:', err)
+        }
+      })
+
+      // Content tokens — first token closes __responding step
+      eventSource.addEventListener('assistant.token', (event) => {
+        try {
+          const eventData = JSON.parse(event.data) as { token?: string; seq?: number }
+          const token = eventData.token || ''
+          fullContent += token
+          setStreamingContent(fullContent)
+
+          // First token: mark __responding done
+          if (!respondingDoneRef.current && respondingPushedRef.current) {
+            respondingDoneRef.current = true
+            completeStep('__responding', { status: 'done' })
+          }
+        } catch (err) {
+          console.error('Error parsing assistant.token:', err)
+        }
+      })
+
+      // Finalize: persist steps, close SSE
+      const finalizeRun = () => {
+        eventSource.close()
+        eventSourceRef.current = null
+
+        // Flush queue FIRST — cancels any in-flight setTimeout closures
+        // (e.g. pushStep(__responding) with POST_COMPLETE_PAUSE_MS delay)
+        // so they never fire after the run is complete.
+        stepQueue.current.flush()
+
+        setLiveSteps((current) => {
+          // Mark any remaining active steps as done
+          const settled = current.map((s) =>
+            s.status === 'active' ? { ...s, status: 'done' as const } : s
+          )
+          if (settled.length > 0) {
+            setMessageSteps((m) => new Map(m).set(runId, { steps: settled, events: [] }))
+          }
+          return []
+        })
+      }
+
+      eventSource.addEventListener('assistant.completed', () => {
+        finalizeRun()
+        if (fullContent && mainThread) {
+          setMessages((prev) => [
             ...prev,
             {
               id: `completed-${Date.now()}`,
@@ -397,96 +502,120 @@ export function PlaygroundPage() {
               created_at: new Date().toISOString(),
               metadata: { run_id: runId },
             },
-          ]
-        })
-      }
-      setIsStreaming(false)
-      setCurrentRun(null)
-      setStreamingContent('')
-      setIsResponding(false)
-      setTimeout(() => refetchMessages(), 500)
-    })
-
-    // Error events
-    eventSource.addEventListener('run.failed', (event) => {
-      eventSource.close()
-      eventSourceRef.current = null
-      setIsStreaming(false)
-      setCurrentRun(null)
-      setStreamingContent('')
-      resetLiveState()
-      try {
-        const eventData = JSON.parse(event.data)
-        const errorMsg = eventData.error || 'Unknown error'
-        if (mainThread) {
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: `error-${Date.now()}`,
-              thread_id: mainThread.id,
-              role: 'assistant',
-              content: `Error: ${errorMsg}`,
-              status: 'completed',
-              created_at: new Date().toISOString(),
-              metadata: null,
-            },
           ])
         }
-      } catch (err) {
-        console.error('Error parsing error event:', err)
-      }
-    })
+        setIsStreaming(false)
+        setCurrentRun(null)
+        setStreamingContent('')
+        setTimeout(() => refetchMessages(), 500)
+      })
 
-    eventSource.addEventListener('error', (event) => {
-      eventSource.close()
-      eventSourceRef.current = null
-      setIsStreaming(false)
-      setCurrentRun(null)
-      setStreamingContent('')
-      resetLiveState()
-      try {
-        const eventData = JSON.parse((event as MessageEvent).data || '{}')
-        const errorMsg = eventData.error || 'Connection error'
-        if (mainThread) {
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: `error-${Date.now()}`,
-              thread_id: mainThread.id,
-              role: 'assistant',
-              content: `Error: ${errorMsg}`,
-              status: 'completed',
-              created_at: new Date().toISOString(),
-              metadata: null,
-            },
-          ])
+      eventSource.addEventListener('run.completed', () => {
+        finalizeRun()
+        if (fullContent && mainThread) {
+          setMessages((prev) => {
+            if (prev.some((m) => m.id.startsWith('completed-'))) return prev
+            return [
+              ...prev,
+              {
+                id: `completed-${Date.now()}`,
+                thread_id: mainThread.id,
+                role: 'assistant',
+                content: fullContent,
+                status: 'completed',
+                created_at: new Date().toISOString(),
+                metadata: { run_id: runId },
+              },
+            ]
+          })
         }
-      } catch {
-        refetchMessages()
-      }
-    })
+        setIsStreaming(false)
+        setCurrentRun(null)
+        setStreamingContent('')
+        setTimeout(() => refetchMessages(), 500)
+      })
 
-    eventSource.onerror = () => {
-      if (eventSourceRef.current === eventSource) {
+      eventSource.addEventListener('run.failed', (event) => {
         eventSource.close()
         eventSourceRef.current = null
         setIsStreaming(false)
         setCurrentRun(null)
         setStreamingContent('')
         resetLiveState()
-        refetchMessages()
-      }
-    }
-  }
+        try {
+          const eventData = JSON.parse(event.data) as { error?: string }
+          const errorMsg = eventData.error || 'Unknown error'
+          if (mainThread) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `error-${Date.now()}`,
+                thread_id: mainThread.id,
+                role: 'assistant',
+                content: `Error: ${errorMsg}`,
+                status: 'completed',
+                created_at: new Date().toISOString(),
+                metadata: null,
+              },
+            ])
+          }
+        } catch (err) {
+          console.error('Error parsing run.failed:', err)
+        }
+      })
 
-  // Send message and handle streaming
+      eventSource.addEventListener('error', (event) => {
+        eventSource.close()
+        eventSourceRef.current = null
+        setIsStreaming(false)
+        setCurrentRun(null)
+        setStreamingContent('')
+        resetLiveState()
+        try {
+          const eventData = JSON.parse((event as MessageEvent).data || '{}') as {
+            error?: string
+          }
+          const errorMsg = eventData.error || 'Connection error'
+          if (mainThread) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `error-${Date.now()}`,
+                thread_id: mainThread.id,
+                role: 'assistant',
+                content: `Error: ${errorMsg}`,
+                status: 'completed',
+                created_at: new Date().toISOString(),
+                metadata: null,
+              },
+            ])
+          }
+        } catch {
+          refetchMessages()
+        }
+      })
+
+      eventSource.onerror = () => {
+        if (eventSourceRef.current === eventSource) {
+          eventSource.close()
+          eventSourceRef.current = null
+          setIsStreaming(false)
+          setCurrentRun(null)
+          setStreamingContent('')
+          resetLiveState()
+          refetchMessages()
+        }
+      }
+    },
+    [mainThread, pushStep, completeStep, resetLiveState, refetchMessages] // eslint-disable-line react-hooks/exhaustive-deps
+  )
+
   const sendMessage = async () => {
     if (!inputValue.trim() || !mainThread?.id) return
 
     const messageContent = inputValue.trim()
     setInputValue('')
 
-    // Cancel ongoing run if any
     if (currentRun && (currentRun.status === 'queued' || currentRun.status === 'running')) {
       if (eventSourceRef.current) {
         eventSourceRef.current.close()
@@ -510,11 +639,10 @@ export function PlaygroundPage() {
       try {
         await api.runs.cancel(currentRun.id)
       } catch {
-        // Ignore cancel errors
+        /* ignore */
       }
     }
 
-    // Add user message immediately (optimistic update)
     const tempMessage: Message = {
       id: `temp-${Date.now()}`,
       thread_id: mainThread.id,
@@ -532,19 +660,16 @@ export function PlaygroundPage() {
     try {
       const response = await fetch(`/api/v1/threads/${mainThread.id}/messages`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-API-Key': getApiKey(),
-        },
+        headers: { 'Content-Type': 'application/json', 'X-API-Key': getApiKey() },
         body: JSON.stringify({ content: messageContent }),
       })
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}))
+        const errorData = (await response.json().catch(() => ({}))) as { detail?: string }
         throw new Error(errorData.detail || 'Failed to send message')
       }
 
-      const data = await response.json()
+      const data = (await response.json()) as { run: Run; message: Message }
       setCurrentRun(data.run)
       setMessages((prev) => prev.map((m) => (m.id === tempMessage.id ? data.message : m)))
       connectToRunStream(data.run.id)
@@ -568,9 +693,7 @@ export function PlaygroundPage() {
   }
 
   const handleStop = () => {
-    if (currentRun) {
-      cancelMutation.mutate(currentRun.id)
-    }
+    if (currentRun) cancelMutation.mutate(currentRun.id)
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -631,7 +754,6 @@ export function PlaygroundPage() {
           </div>
         </CardHeader>
 
-        {/* Messages area */}
         <CardContent className="flex-1 overflow-y-auto p-4 space-y-4">
           {messages.length === 0 && !streamingContent ? (
             <div className="flex h-full items-center justify-center text-muted-foreground">
@@ -645,20 +767,11 @@ export function PlaygroundPage() {
 
                 return (
                   <div key={message.id}>
-                    {/* Persisted thinking + tool steps above assistant messages */}
-                    {message.role === 'assistant' && persisted && (
+                    {/* Past assistant messages: ReasoningTicker (not active) */}
+                    {message.role === 'assistant' && persisted && persisted.steps.length > 0 && (
                       <div className="flex justify-start mb-1">
-                        <div className="max-w-[80%] space-y-1 px-1">
-                          {persisted.thinkingSummary && (
-                            <ThinkingBubble
-                              summary={persisted.thinkingSummary}
-                              isDone={true}
-                              durationLabel={formatDurationMs(persisted.thinkingDurationMs)}
-                            />
-                          )}
-                          {persisted.toolSteps.length > 0 && (
-                            <AgentSteps steps={persisted.toolSteps} collapsed />
-                          )}
+                        <div className="max-w-[80%] px-1">
+                          <ReasoningTicker steps={persisted.steps} isActive={false} />
                         </div>
                       </div>
                     )}
@@ -697,43 +810,23 @@ export function PlaygroundPage() {
                 )
               })}
 
-              {/* Live thinking bubble — reasoning model thinking (before any tool or response) */}
-              {liveThinking?.done && (
+              {/* Waiting for first event — before any steps arrive */}
+              {isStreaming && liveSteps.length === 0 && (
                 <div className="flex justify-start">
-                  <div className="max-w-[80%] space-y-1 px-1">
-                    <ThinkingBubble
-                      summary={liveThinking.summary}
-                      isDone={true}
-                      durationLabel={formatDurationMs(liveThinking.durationMs)}
-                    />
+                  <div className="max-w-[80%] px-1 flex items-center gap-2 text-xs text-muted-foreground/50 py-0.5">
+                    <Loader2 className="h-3 w-3 animate-spin shrink-0" />
+                    <span>Starting…</span>
                   </div>
                 </div>
               )}
 
-              {/* Top-level thinking spinner — before first tool card */}
-              {thinkingActive && (
+              {/* Live ReasoningTicker — only while streaming AND steps exist.
+                  isStreaming=false guard prevents stale steps from rendering
+                  after finalizeRun clears liveSteps. */}
+              {isStreaming && liveSteps.length > 0 && (
                 <div className="flex justify-start">
                   <div className="max-w-[80%] px-1">
-                    <ThinkingBubble summary="Reasoning..." isDone={false} />
-                  </div>
-                </div>
-              )}
-
-              {/* Individual tool step cards */}
-              {liveSteps.length > 0 && (
-                <div className="flex justify-start">
-                  <div className="max-w-[80%] px-1">
-                    <AgentSteps steps={liveSteps} />
-                  </div>
-                </div>
-              )}
-
-              {/* "Composing response..." indicator */}
-              {isResponding && !streamingContent && (
-                <div className="flex justify-start">
-                  <div className="max-w-[80%] px-1 text-xs text-muted-foreground/60 flex items-center gap-1.5">
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    <span>Composing response...</span>
+                    <ReasoningTicker steps={liveSteps} isActive={true} />
                   </div>
                 </div>
               )}
@@ -752,26 +845,11 @@ export function PlaygroundPage() {
                 </div>
               )}
 
-              {/* Initial spinner — waiting for very first event */}
-              {isStreaming &&
-                !thinkingActive &&
-                !liveThinking &&
-                liveSteps.length === 0 &&
-                !isResponding &&
-                !streamingContent && (
-                  <div className="flex justify-start">
-                    <div className="rounded-lg px-4 py-2 bg-muted">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    </div>
-                  </div>
-                )}
-
               <div ref={messagesEndRef} />
             </>
           )}
         </CardContent>
 
-        {/* Input area */}
         <div className="border-t p-4">
           <div className="flex items-end gap-2">
             <textarea
