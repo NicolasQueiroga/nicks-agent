@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.7.0...v0.8.0) (2026-03-18)
+
+
+### Features
+
+* core memory ([#42](https://github.com/NicolasQueiroga/nicks-agent/issues/42)) ([be7edda](https://github.com/NicolasQueiroga/nicks-agent/commit/be7edda14924da9068cc5ce879881285edede9c3))
+
 ## [0.7.0](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.6.1...v0.7.0) (2026-03-08)
 
 
