@@ -1,9 +1,8 @@
 """Run generation: LLM streaming, event emission, message persistence."""
 
 import asyncio
-import re
+import json
 import time
-from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
 
@@ -15,7 +14,10 @@ from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.db.models import Message, Run, RunEvent
 from app.db.session import get_db_context
-from app.services.llm.selector import complete_with_fallback, stream_with_fallback
+from app.services.llm.selector import (
+    complete_with_fallback,
+    stream_final_with_fallback,
+)
 from app.services.memory.packer import pack_context
 from app.services.memory.tools import (
     MEMORY_TOOLS,
@@ -41,143 +43,55 @@ class CancellationError(Exception):
     pass
 
 
-def _strip_thinking_tags(content: str) -> tuple[str, list[str]]:
-    """Strip ``<think>…</think>`` blocks from LLM output.
+def _make_iteration_label(
+    tool_calls: list[tuple[str, str]],
+) -> str:
+    """Generate a short, action-oriented label for one agentic loop iteration.
 
-    Handles both properly closed and unclosed ``<think>`` tags (e.g. when the
-    model is interrupted or produces a single thinking block without closing).
-
-    Returns:
-        (clean_content, traces) — the cleaned text and a list of extracted
-        thinking-block contents.
+    ``tool_calls`` is a list of ``(name, arguments_json)`` tuples.
+    Returns e.g. ``"Updating user name, favorite color"`` or ``"Thinking"``.
     """
-    traces: list[str] = []
+    if not tool_calls:
+        return "Thinking"
 
-    # Extract closed blocks first
-    closed_matches = re.findall(r"<think>(.*?)</think>", content, flags=re.DOTALL)
-    traces.extend(closed_matches)
-    clean = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL)
+    # Group keys by action verb
+    save_keys: list[str] = []
+    remove_keys: list[str] = []
+    other_tools: list[str] = []
 
-    # Handle unclosed <think> — everything from <think> to end of string
-    unclosed = re.search(r"<think>(.*)", clean, flags=re.DOTALL)
-    if unclosed:
-        traces.append(unclosed.group(1))
-        clean = clean[: unclosed.start()]
+    for name, args_json in tool_calls:
+        key = _parse_key_from_args(args_json)
+        if name == "core_memory_save":
+            if key and key not in save_keys:
+                save_keys.append(key)
+        elif name == "core_memory_remove":
+            if key and key not in remove_keys:
+                remove_keys.append(key)
+        elif name not in other_tools:
+            other_tools.append(name)
 
-    return clean.strip(), traces
+    parts: list[str] = []
+    if save_keys:
+        parts.append(f"Updating {', '.join(save_keys)}")
+    if remove_keys:
+        parts.append(f"Removing {', '.join(remove_keys)}")
+    for tool in other_tools:
+        parts.append(f"Using {tool}")
+
+    return "; ".join(parts) if parts else "Thinking"
 
 
-def _extract_thinking_summary(trace: str) -> str:
-    """Extract a short summary from a raw thinking trace for DB storage.
+def _parse_key_from_args(args_json: str) -> str:
+    """Extract the ``key`` field from a tool call's JSON arguments.
 
-    Only the summary (first sentence, ≤120 chars) is persisted — not the full
-    chain-of-thought.  The full trace is streamed ephemerally via SSE during the
-    run but is intentionally discarded afterwards to keep DB rows small.
-
-    Returns an empty string if the trace is blank.
+    Returns a human-friendly version (underscores → spaces) or empty string.
     """
-    trimmed = trace.strip()
-    if not trimmed:
+    try:
+        args = json.loads(args_json)
+        raw_key = args.get("key", "")
+        return raw_key.replace("_", " ") if raw_key else ""
+    except (json.JSONDecodeError, AttributeError):
         return ""
-    # First non-empty line
-    first_line = next((ln for ln in trimmed.splitlines() if ln.strip()), trimmed)
-    # First sentence
-    match = re.search(r"^[^.!?]+[.!?]", first_line)
-    summary = match.group(0).strip() if match else first_line.strip()
-    return summary[:120]
-
-
-def _extract_latest_sentence(buf: str) -> str:
-    """Extract the latest complete sentence from a thinking buffer.
-
-    Used to emit ``run.thinking_step`` events — human-readable sub-task
-    descriptions instead of raw per-token CoT.  Returns the last sentence
-    ending with ``.``, ``!`` or ``?``, trimmed to ≤120 chars.
-
-    Returns an empty string if no complete sentence is found yet.
-    """
-    # Find all sentence boundaries in the buffer
-    matches = list(re.finditer(r"[^.!?]*[.!?]", buf))
-    if not matches:
-        return ""
-    last = matches[-1].group(0).strip()
-    # Skip very short fragments like "Ok." or "Yes."
-    if len(last) < 10 and len(matches) > 1:
-        last = matches[-2].group(0).strip()
-    return last[:120]
-
-
-async def _stream_with_thinking_filter(
-    token_stream: AsyncIterator[str],
-) -> AsyncIterator[tuple[str, str]]:
-    """
-    Wraps a raw token stream and separates thinking traces from content.
-
-    Qwen3 (and DeepSeek-R1) embed reasoning in <think>…</think> tags within
-    the content stream. This generator routes tokens to the correct channel:
-
-    Yields:
-        ("content", token)        — real assistant content
-        ("thinking", token)       — reasoning token (live, ephemeral)
-        ("thinking_done", trace)  — complete thinking block (durable)
-
-    Model compatibility:
-    - Qwen3, DeepSeek-R1, any <think>-tag model: ✅ traces surfaced
-    - OpenAI fallback (reasoning_content field): ✅ clean content, no traces
-    - Stub: ✅ no tags, passes through as content
-    """
-    in_thinking = False
-    thinking_buf = ""
-
-    async for token in token_stream:
-        if not in_thinking:
-            if "<think>" in token:
-                idx = token.find("<think>")
-                # Emit content before the tag
-                before = token[:idx]
-                if before:
-                    yield ("content", before)
-                in_thinking = True
-                thinking_buf = ""
-                # Handle content after <think> on same token (edge case)
-                after = token[idx + len("<think>") :]
-                if after and "</think>" in after:
-                    end_idx = after.find("</think>")
-                    thinking_buf = after[:end_idx]
-                    yield ("thinking", thinking_buf)
-                    yield ("thinking_done", thinking_buf)
-                    thinking_buf = ""
-                    in_thinking = False
-                    remainder = after[end_idx + len("</think>") :]
-                    if remainder:
-                        yield ("content", remainder)
-                elif after:
-                    thinking_buf += after
-                    yield ("thinking", after)
-            else:
-                yield ("content", token)
-        else:
-            # Inside thinking block
-            if "</think>" in token:
-                idx = token.find("</think>")
-                chunk = token[:idx]
-                if chunk:
-                    thinking_buf += chunk
-                    yield ("thinking", chunk)
-                yield ("thinking_done", thinking_buf)
-                thinking_buf = ""
-                in_thinking = False
-                # Emit any content after </think>
-                after = token[idx + len("</think>") :]
-                if after:
-                    yield ("content", after)
-            else:
-                thinking_buf += token
-                yield ("thinking", token)
-
-    # Flush: model stopped without closing </think> (rare but handle it)
-    if in_thinking and thinking_buf:
-        yield ("thinking_done", thinking_buf)
 
 
 async def _update_run_status(
@@ -368,40 +282,80 @@ async def run_generation(
                     seq += 1
                     await emit_event(run_id, "assistant.token", {"token": token}, seq)
                     assistant_content += token
-                    await asyncio.sleep(0.001)
+                    await asyncio.sleep(0)  # yield to event loop
             else:
                 # =============================================================
                 # Agentic loop: tool calling + final response
                 # =============================================================
-                # Phase 7 preview — the LLM can call memory tools before
-                # producing its final text response.  The loop runs non-
-                # streaming calls with tools; once the model returns text
-                # (no tool calls), we either stream the final response OR
-                # emit the buffered content word-by-word.
+                # The LLM can call memory tools before producing its final text
+                # response.  The loop runs non-streaming calls with tools; once
+                # the model returns text (no tool calls), we emit the response.
+                #
+                # Final response delivery:
+                # - After tool calls → real streaming via stream_final_with_fallback
+                # - No tool calls → word-by-word from buffered content (no extra call)
                 # =============================================================
 
                 settings = get_settings()
                 memory_tool_names = get_memory_tool_names()
                 tools = MEMORY_TOOLS if user_id else None
                 used_tools = False  # track if any tool calls happened
+                iteration = 0  # visible outside the loop for metadata
+
+                # Each iteration is: think → (optional tool calls).
+                # We track per-iteration duration so the frontend can show
+                # "💭 Checking preferences · 12.4s" next to each step.
+                iteration_durations: list[int] = []  # ms per iteration
 
                 for iteration in range(settings.agent_max_iterations):
                     if await is_cancellation_requested(run_id):
                         raise CancellationError("Run cancelled by user")
 
-                    # Non-streaming call with tools
+                    iter_start = time.monotonic()
+
+                    # Tell the client we're about to think (show spinner)
+                    seq += 1
+                    await emit_event(
+                        run_id,
+                        "run.thinking_started",
+                        {"iteration": iteration},
+                        seq,
+                    )
+
+                    # Non-streaming call with tools.
+                    # The provider strips <think> blocks automatically —
+                    # llm_response.content is clean, traces are in .thinking.
                     llm_response, provider_name, model_name = await complete_with_fallback(
                         llm_messages, tools=tools
                     )
 
                     if not llm_response.has_tool_calls:
-                        # LLM returned text — done with tool loop
+                        # LLM returned text — done with tool loop.
+                        iter_duration_ms = int((time.monotonic() - iter_start) * 1000)
+                        iteration_durations.append(iter_duration_ms)
+                        thinking_traces.extend(llm_response.thinking)
+
+                        # Emit a thinking event if the model actually reasoned
+                        # (has thinking traces), so the frontend can show a chip.
+                        if llm_response.thinking:
+                            seq += 1
+                            await emit_event(
+                                run_id,
+                                "run.thinking",
+                                {
+                                    "summary": "Thinking",
+                                    "duration_ms": iter_duration_ms,
+                                    "iteration": iteration,
+                                },
+                                seq,
+                            )
                         break
 
                     # ---- Handle tool calls ----
                     used_tools = True
 
-                    # Build the assistant message with tool_calls (OpenAI convention)
+                    # Build the assistant message with tool_calls (OpenAI convention).
+                    # Content is already clean (provider stripped thinking).
                     tool_calls_for_msg = [
                         {
                             "id": tc.id,
@@ -418,6 +372,8 @@ async def run_generation(
                     llm_messages.append(assistant_tool_msg)
 
                     for tc in llm_response.tool_calls:
+                        tool_start = time.monotonic()
+
                         # Emit tool.started SSE event
                         seq += 1
                         started_event_data = {
@@ -439,13 +395,16 @@ async def run_generation(
                                 "message": f"Unknown tool: {tc.name}",
                             }
 
-                        # Emit tool.finished SSE event
+                        tool_duration_ms = int((time.monotonic() - tool_start) * 1000)
+
+                        # Emit tool.finished SSE event (with per-tool duration)
                         seq += 1
                         finished_event_data = {
                             "name": tc.name,
                             "tool_call_id": tc.id,
                             "result": tool_result,
                             "iteration": iteration,
+                            "duration_ms": tool_duration_ms,
                         }
                         await emit_event(run_id, "tool.finished", finished_event_data, seq)
 
@@ -456,11 +415,32 @@ async def run_generation(
                         # Append tool result to messages for next iteration
                         llm_messages.append(format_tool_result_for_llm(tc.id, tool_result))
 
+                    # Measure full iteration duration (thinking + tool execution)
+                    iter_duration_ms = int((time.monotonic() - iter_start) * 1000)
+                    iteration_durations.append(iter_duration_ms)
+
+                    # ONE run.thinking event per iteration — label based on tools called
+                    thinking_traces.extend(llm_response.thinking)
+                    tc_pairs = [(tc.name, tc.arguments) for tc in llm_response.tool_calls]
+                    label = _make_iteration_label(tc_pairs)
+                    seq += 1
+                    await emit_event(
+                        run_id,
+                        "run.thinking",
+                        {
+                            "summary": label,
+                            "duration_ms": iter_duration_ms,
+                            "iteration": iteration,
+                        },
+                        seq,
+                    )
+
                     logger.info(
                         "agentic_loop_iteration",
                         run_id=run_id,
                         iteration=iteration,
                         tool_count=len(llm_response.tool_calls),
+                        duration_ms=iter_duration_ms,
                     )
                 else:
                     # Hit iteration limit
@@ -477,54 +457,69 @@ async def run_generation(
                         seq,
                     )
 
-                # Now get the final response.  Two paths:
-                # A) Tool calls happened → we already have llm_response.content from
-                #    the last non-streaming call.  Emit it word-by-word (like cache).
-                # B) No tool calls at all → stream the response for real-time UX.
-
+                # --- llm.request + message.created ---
+                seq += 1
+                llm_request_data: dict[str, Any] = {
+                    "provider": provider_name,
+                    "model": model_name,
+                    "message_count": len(llm_messages),
+                    "prompt_hash": prompt_hash,
+                }
                 if used_tools:
-                    # Path A: final response from the last chat_complete call.
-                    # If the loop exited because no tool calls, llm_response.content
-                    # has the text.  If it exited via iteration limit, it might have
-                    # content too (or be empty).
-                    final_content = llm_response.content or ""
+                    llm_request_data["tool_iterations"] = iteration + 1
+                seq += 1
+                msg_created_data = {
+                    "role": "assistant",
+                    "provider": provider_name,
+                    "model": model_name,
+                }
+                await emit_events_batch(
+                    run_id,
+                    [
+                        ("llm.request", llm_request_data, seq - 1),
+                        ("message.created", msg_created_data, seq),
+                    ],
+                )
 
-                    # If the last response was still tool calls (iteration limit),
-                    # make one more call without tools to get a text response.
-                    if llm_response.has_tool_calls:
-                        final_resp, provider_name, model_name = await complete_with_fallback(
-                            llm_messages, tools=None
+                # --- Emit run.responding — tells the frontend to close the
+                # thinking spinner and show "Composing response..." ---
+                seq += 1
+                await emit_event(
+                    run_id,
+                    "run.responding",
+                    {"provider": provider_name},
+                    seq,
+                )
+
+                # --- Final response delivery ---
+                # Case A: Tool calls happened OR iteration limit with tool calls
+                #   → real streaming via stream_final_with_fallback (best UX
+                #     after the user has already waited through tool steps)
+                # Case B: No tool calls — content already in llm_response
+                #   → word-by-word from buffer (no extra LLM call)
+                if used_tools or llm_response.has_tool_calls:
+                    # Stream the final composing response live
+                    try:
+                        token_stream, provider_name, model_name = await stream_final_with_fallback(
+                            llm_messages
                         )
-                        final_content = final_resp.content or ""
-
-                    # --- llm.request + message.created ---
-                    seq += 1
-                    llm_request_data = {
-                        "provider": provider_name,
-                        "model": model_name,
-                        "message_count": len(llm_messages),
-                        "prompt_hash": prompt_hash,
-                        "tool_iterations": iteration + 1,
-                    }
-                    seq += 1
-                    msg_created_data = {
-                        "role": "assistant",
-                        "provider": provider_name,
-                        "model": model_name,
-                    }
-                    await emit_events_batch(
-                        run_id,
-                        [
-                            ("llm.request", llm_request_data, seq - 1),
-                            ("message.created", msg_created_data, seq),
-                        ],
-                    )
-
-                    # Emit content word-by-word (same pattern as cache hit)
-                    # Strip any <think> blocks from the buffered content
-                    clean_content, _tool_traces = _strip_thinking_tags(final_content)
-                    thinking_traces.extend(_tool_traces)
-                    words = clean_content.split(" ") if clean_content else []
+                        token_count = 0
+                        async for token in token_stream:
+                            token_count += 1
+                            if token_count % 10 == 0 and await is_cancellation_requested(run_id):
+                                raise CancellationError("Run cancelled by user")
+                            seq += 1
+                            await emit_event(run_id, "assistant.token", {"token": token}, seq)
+                            assistant_content += token
+                    except CancellationError:
+                        raise
+                    except Exception as stream_err:
+                        logger.error("final_stream_error", run_id=run_id, error=str(stream_err))
+                        raise
+                else:
+                    # Emit buffered content word-by-word (no extra LLM call)
+                    final_content = llm_response.content or ""
+                    words = final_content.split(" ") if final_content else []
                     for i, word in enumerate(words):
                         if i % 10 == 0 and await is_cancellation_requested(run_id):
                             raise CancellationError("Run cancelled by user")
@@ -532,167 +527,7 @@ async def run_generation(
                         seq += 1
                         await emit_event(run_id, "assistant.token", {"token": token}, seq)
                         assistant_content += token
-                        await asyncio.sleep(0.001)
-
-                else:
-                    # Path B: No tool calls — stream from LLM for real-time UX
-                    # (re-call with streaming; the non-streaming call was one extra
-                    # round trip, but only when tools are defined.  Optimization:
-                    # if the first chat_complete returned content with no tool calls,
-                    # we can use that directly instead of re-streaming.)
-                    first_content = llm_response.content or ""
-
-                    if first_content:
-                        # Use the non-streaming response we already have
-                        # --- llm.request + message.created ---
-                        seq += 1
-                        llm_request_data = {
-                            "provider": provider_name,
-                            "model": model_name,
-                            "message_count": len(llm_messages),
-                            "prompt_hash": prompt_hash,
-                        }
-                        seq += 1
-                        msg_created_data = {
-                            "role": "assistant",
-                            "provider": provider_name,
-                            "model": model_name,
-                        }
-                        await emit_events_batch(
-                            run_id,
-                            [
-                                ("llm.request", llm_request_data, seq - 1),
-                                ("message.created", msg_created_data, seq),
-                            ],
-                        )
-
-                        # Strip thinking tags and emit word-by-word
-                        clean_content, traces = _strip_thinking_tags(first_content)
-                        for trace in traces:
-                            thinking_traces.append(trace)
-                            seq += 1
-                            await emit_event(
-                                run_id,
-                                "run.thinking",
-                                {
-                                    "content": trace,
-                                    "index": len(thinking_traces) - 1,
-                                    "word_count": len(trace.split()),
-                                },
-                                seq,
-                            )
-
-                        words = clean_content.split(" ") if clean_content else []
-                        for i, word in enumerate(words):
-                            if i % 10 == 0 and await is_cancellation_requested(run_id):
-                                raise CancellationError("Run cancelled by user")
-                            token = f" {word}" if i > 0 else word
-                            seq += 1
-                            await emit_event(run_id, "assistant.token", {"token": token}, seq)
-                            assistant_content += token
-                            await asyncio.sleep(0.001)
-                    else:
-                        # Empty non-streaming response — fall back to streaming
-                        token_stream, provider_name, model_name = await stream_with_fallback(
-                            llm_messages
-                        )
-
-                        # --- llm.request + message.created in single pipeline ---
-                        seq += 1
-                        llm_request_data = {
-                            "provider": provider_name,
-                            "model": model_name,
-                            "message_count": len(llm_messages),
-                            "prompt_hash": prompt_hash,
-                        }
-                        seq += 1
-                        msg_created_data = {
-                            "role": "assistant",
-                            "provider": provider_name,
-                            "model": model_name,
-                        }
-                        await emit_events_batch(
-                            run_id,
-                            [
-                                ("llm.request", llm_request_data, seq - 1),
-                                ("message.created", msg_created_data, seq),
-                            ],
-                        )
-
-                        # Stream tokens with cancellation check and thinking filter
-                        try:
-                            token_count = 0
-                            thinking_step_buf = ""
-                            last_emitted_step = ""
-                            last_step_time: float | None = None
-                            thinking_step_count = 0
-                            _STEP_INTERVAL = 2.0
-                            _MAX_STEPS = 5
-
-                            async for kind, payload in _stream_with_thinking_filter(token_stream):
-                                token_count += 1
-                                if token_count % 10 == 0 and await is_cancellation_requested(
-                                    run_id
-                                ):
-                                    raise CancellationError("Run cancelled by user")
-
-                                if kind == "content":
-                                    seq += 1
-                                    await emit_event(
-                                        run_id, "assistant.token", {"token": payload}, seq
-                                    )
-                                    assistant_content += payload
-
-                                elif kind == "thinking":
-                                    thinking_step_buf += payload
-                                    now = time.monotonic()
-                                    if thinking_step_count < _MAX_STEPS and (
-                                        last_step_time is None
-                                        or now - last_step_time >= _STEP_INTERVAL
-                                    ):
-                                        step = _extract_latest_sentence(thinking_step_buf)
-                                        if step and step != last_emitted_step:
-                                            await emit_event(
-                                                run_id,
-                                                "run.thinking_step",
-                                                {"summary": step},
-                                                seq,
-                                            )
-                                            last_emitted_step = step
-                                            last_step_time = now
-                                            thinking_step_count += 1
-
-                                elif kind == "thinking_done":
-                                    step = _extract_latest_sentence(thinking_step_buf)
-                                    if step and step != last_emitted_step:
-                                        await emit_event(
-                                            run_id,
-                                            "run.thinking_step",
-                                            {"summary": step},
-                                            seq,
-                                        )
-                                    thinking_step_buf = ""
-                                    last_emitted_step = ""
-                                    last_step_time = None
-                                    thinking_step_count = 0
-                                    thinking_traces.append(payload)
-                                    seq += 1
-                                    await emit_event(
-                                        run_id,
-                                        "run.thinking",
-                                        {
-                                            "content": payload,
-                                            "index": len(thinking_traces) - 1,
-                                            "word_count": len(payload.split()),
-                                        },
-                                        seq,
-                                    )
-
-                        except CancellationError:
-                            raise
-                        except Exception as e:
-                            logger.error("token_stream_error", run_id=run_id, error=str(e))
-                            raise
+                        await asyncio.sleep(0)  # yield to event loop
 
                 # Cache the response (skip if tools were used — context changed)
                 if assistant_content and provider_name != "stub" and not used_tools:
@@ -721,12 +556,14 @@ async def run_generation(
             db.add(assistant_message)
             await db.flush()
 
-            # Update short-term memory
-            await sync_message_to_memory(
-                thread_id,
-                assistant_message.id,
-                "assistant",
-                assistant_content,
+            # Update short-term memory (fire-and-forget — non-critical path)
+            asyncio.create_task(
+                sync_message_to_memory(
+                    thread_id,
+                    assistant_message.id,
+                    "assistant",
+                    assistant_content,
+                )
             )
 
             # Calculate duration
@@ -746,23 +583,41 @@ async def run_generation(
                 ),
             ]
 
-            # Persist thinking traces — summary only, full content is ephemeral (SSE only).
-            for i, trace in enumerate(thinking_traces):
+            # Persist one run.thinking event per iteration that had thinking or tools.
+            # Build labels from persisted tool_call_events so they match the SSE events.
+            iter_tool_pairs: dict[int, list[tuple[str, str]]] = {}
+            for evt in tool_call_events:
+                if "arguments" in evt:  # tool.started events have arguments
+                    it = evt.get("iteration", 0)
+                    iter_tool_pairs.setdefault(it, []).append(
+                        (evt.get("name", "unknown"), evt.get("arguments", "{}"))
+                    )
+
+            thinking_event_count = 0
+            for i, dur_ms in enumerate(iteration_durations):
+                pairs = iter_tool_pairs.get(i, [])
+                has_thinking = bool(thinking_traces)
+                # Persist for tool-calling iterations, or the final iteration if
+                # the model had thinking traces (reasoning model w/o tool calls).
+                if not pairs and not (i == len(iteration_durations) - 1 and has_thinking):
+                    continue
+                label = _make_iteration_label(pairs) if pairs else "Thinking"
                 db_events.append(
                     RunEvent(
                         run_id=run_id,
-                        seq=4 + i,
+                        seq=4 + thinking_event_count,
                         type="run.thinking",
                         data={
-                            "summary": _extract_thinking_summary(trace),
-                            "index": i,
-                            "word_count": len(trace.split()),
+                            "summary": label,
+                            "duration_ms": dur_ms,
+                            "iteration": i,
                         },
                     )
                 )
+                thinking_event_count += 1
 
             # Persist tool call events (started + finished pairs)
-            tool_seq_start = 4 + len(thinking_traces)
+            tool_seq_start = 4 + thinking_event_count
             for i, evt in enumerate(tool_call_events):
                 event_type = "tool.started" if "arguments" in evt else "tool.finished"
                 db_events.append(

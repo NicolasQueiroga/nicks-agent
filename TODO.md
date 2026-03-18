@@ -6,33 +6,47 @@
 
 ---
 
-## Priority Matrix — Path to 1M Users
+## Priority Matrix — Path to 10M Users
 
 > **What actually gates shipping a useful super-agent at scale.**
+> Updated 2026-03-17 after scalability assessment.
 
 ### 🔴 Critical Path (blocks the product being useful)
 
 | Priority | Phase | What | Why |
 |----------|-------|------|-----|
-| 1 | 7.1–7.2 | Tool registry + execution | Without this, the agent is just a chatbot with memory. The tool registry makes it an *agent*; `tool_runs` makes it auditable. |
-| 2 | 7.3 | Agent skills | On-demand instruction loading (OpenClaw SKILL.md pattern). Without it, every capability must live in the system prompt — thousands of wasted tokens at 50+ skills. |
-| 3 | 13.1 | Webapp frontend | No user-facing interface = no product. Admin dashboard exists but users need their own UI. |
+| 1 | 7.0.1 | **Graceful degradation layer** | Circuit breakers, backpressure, and load-shedding — the system must degrade gracefully under load instead of cascading failures. **Ship before adding more features.** |
+| 2 | 7.1–7.2 | Tool registry + execution | Without this, the agent is just a chatbot with memory. The tool registry makes it an *agent*; `tool_runs` makes it auditable. |
+| 3 | 7.3 | Agent skills | On-demand instruction loading (OpenClaw SKILL.md pattern). Without it, every capability must live in the system prompt — thousands of wasted tokens at 50+ skills. |
+| 4 | 13.1 | Webapp frontend | No user-facing interface = no product. Admin dashboard exists but users need their own UI. |
 
-### 🟡 Critical Path (blocks 1M-user scale)
+### 🟡 Critical Path (blocks 100K → 1M-user scale)
 
 | Priority | Phase | What | Why |
 |----------|-------|------|-----|
-| 4 | 12.3 | PgBouncer + partitioning | Postgres connection pooling is a hard wall. 1M users will exhaust connections before CPU. Table partitioning on `messages`/`run_events` is mandatory (unbounded growth). **Start early — cheap now, painful to retrofit.** |
-| 5 | 10 | Observability | Can't operate 1M users blind. OTel + Prometheus = how you find the bottleneck when p99 jumps from 200ms to 2s. |
-| 6 | 8 | Sandbox executor | The difference between chatbot and useful agent. Web search, code execution, file generation all need sandboxing. K8s Jobs for isolation at scale. |
+| 5 | 12.3 | **PgBouncer + partitioning** | Hard wall at ~50K concurrent users. pool_size=5 is designed for dev. PgBouncer gives 1000+ effective connections without touching Postgres `max_connections`. Table partitioning on `messages`/`run_events` is mandatory (unbounded growth). **Start early — cheap now, painful to retrofit.** |
+| 6 | 10 | **Observability** | Can't operate 100K+ users blind. OTel + Prometheus = how you find the bottleneck when p99 jumps from 200ms to 2s. Ship *before* scaling, not after. |
+| 7 | 8 | Sandbox executor | The difference between chatbot and useful agent. Web search, code execution, file generation all need sandboxing. K8s Jobs for isolation at scale. |
 
 ### 🟢 Important But Not Blocking
 
 | Priority | Phase | What | Why |
 |----------|-------|------|-----|
-| 7 | 5.5 | Voice input | High user-value, zero architectural dependency. Independent track, ship anytime. |
-| 8 | 9 | Heartbeat / autonomy | Differentiator (proactive agent), but agent is already useful without it. |
-| 9 | 11 | Security hardening | Needed before public launch but not for alpha. |
+| 8 | 5.5 | Voice input | High user-value, zero architectural dependency. Independent track, ship anytime. |
+| 9 | 9 | Heartbeat / autonomy | Differentiator (proactive agent), but agent is already useful without it. |
+| 10 | 11 | Security hardening | Needed before public launch but not for alpha. |
+
+### 📊 Scale Thresholds (assessed 2026-03-17)
+
+| Scale | Bottleneck | Required Changes |
+|-------|-----------|-----------------|
+| **1K users** | None | Current config works |
+| **5K users** | Postgres pool pressure | Increase `db_pool_size=20` |
+| **50K users** | **Postgres pool exhausted** (15 connections) | Phase 12.3: PgBouncer, `pool_size=50` |
+| **100K users** | Redis memory (~7 GB), SSE connections | Redis Cluster (3 nodes), connection tuning |
+| **500K users** | All systems under pressure | Phase 12: full K8s, read replicas, PgBouncer |
+| **1M users** | Postgres writes, Celery throughput | Sharding, 256+ workers, table partitioning |
+| **10M users** | Everything | Distributed architecture, edge CDN, 200+ Redis nodes |
 
 ---
 
@@ -316,7 +330,15 @@ by the OpenAI fallback provider.
 * [x] SSE events for tool execution: `tool.started`, `tool.finished` with name, arguments, result, iteration index
 * [x] `_strip_thinking_tags()` handles both closed and unclosed `<think>` blocks robustly
 * [x] `pack_context()` centralises prompt assembly (system + core memory + recalled memories + history)
-* [ ] `LOCAL_LLM_THINKING` env var — toggle Qwen3 thinking mode per-request (enable for complex multi-tool, disable for simple chat to reduce latency)
+* [x] `LOCAL_LLM_MODEL_FAMILY` config — scopes `chat_template_kwargs` to Qwen3 only (DeepSeek and generic models work without injection)
+* [x] `stream_chat_final()` on provider ABC — streams final response with `<think>` tags filtered
+* [x] `stream_final_with_fallback()` in selector — real streaming for post-tool final response
+* [x] `run.responding` SSE event — signals transition from thinking/tools to composing text
+* [x] Per-tool `duration_ms` in `tool.finished` events
+* [x] OpenAI `reasoning_content` extraction — GPT-5 mini thinking surfaced as chips
+* [x] Individual tool call cards (Claude/Perplexity-style UX) — `agent-trace.tsx` with `ToolStepCard`
+* [x] Thinking bubble simplified to spinner-only — tool details moved to `AgentSteps`
+* [ ] `LOCAL_LLM_THINKING` per-request toggle — disable for simple chat to reduce latency
 * [ ] On iteration limit reached: emit `run.iteration_limit` event, return best available partial response
 
 **Model strategy — reasoning models only:**
@@ -344,6 +366,31 @@ run.completed
 - No `tool_runs` table — tool executions are logged via SSE events but not durably persisted with structured schema
 - No permission tiers or approval workflow
 - Tool results are not cached
+
+### 7.0.1 Graceful degradation layer (ship before scaling)
+
+**The system must degrade gracefully under load instead of cascading failures.
+This is the prerequisite for running at any meaningful scale.**
+
+**Completed (2026-03-17):**
+* [x] `OpenAIProviderError` typed exception — replaces bare `Exception` in OpenAI provider
+* [x] All selector functions catch `OpenAIProviderError` alongside `LocalModelUnavailable`
+* [x] Fallback failures logged (no more silent `pass` — `llm_fallback_also_failed` in structured logs)
+* [x] Health check logs fallback failure reason
+* [x] `asyncio.gather()` for parallel memory fetches in `pack_context()` (50-150ms saved)
+* [x] Fire-and-forget `sync_message_to_memory()` (5-20ms off critical path)
+* [x] Single-query core memory check (merged 2 SELECTs into 1 aggregate)
+* [x] Removed artificial sleep from word-by-word emission (`asyncio.sleep(0)` instead of `0.001`)
+
+**Remaining:**
+* [ ] **Circuit breaker** for LLM providers — after N consecutive failures in T seconds, skip provider entirely for cooldown period (avoid hammering a dead endpoint)
+* [ ] **Backpressure on run creation** — when Celery queue depth exceeds threshold, return `503 Service Unavailable` with `Retry-After` header instead of unbounded queuing
+* [ ] **Connection pool health** — expose `db_pool_available` and `redis_connections_available` in health check; pre-emptive 503 when pool is >80% exhausted
+* [ ] **SSE heartbeat** — send `:keepalive\n\n` comment every 15s on idle SSE connections (prevents proxy timeouts, detects dead clients)
+* [ ] **Graceful shutdown** — on SIGTERM, stop accepting new runs, drain in-progress runs (up to 30s), then exit cleanly
+* [ ] **Config for scale milestones** — document recommended config values for 1K, 10K, 50K, 100K users in `.env.example`
+* [ ] **Rate limit per-user run concurrency** — max 3 concurrent runs per user (prevents single user from exhausting pool)
+* [ ] **Redis memory pressure handling** — monitor `used_memory_rss`, emit warning events when >80% of `maxmemory`
 
 ### 7.1 Tool registry
 
@@ -570,16 +617,36 @@ Designed for Kubernetes Jobs at scale (1000+ concurrent sandboxes).**
 * [ ] HPA definitions per deployment
 * [ ] PodDisruptionBudgets for zero-downtime deploys
 
-### 12.3 Data layer
+### 12.3 Data layer — graceful scaling
 
 > **⚠️ Start early — these are cheap now and painful to retrofit.**
+> Assessed 2026-03-17: current hard ceiling is ~50K concurrent users.
 
-* [ ] **PgBouncer**: Connection pooling in front of Postgres (**essential at 1M users** — async SQLAlchemy alone won't save you from connection exhaustion)
+**Config changes for immediate scale (no code changes, deploy-time only):**
+
+```bash
+# .env overrides for 10K → 50K users
+DB_POOL_SIZE=50              # from 5 (current: 15 max connections)
+DB_MAX_OVERFLOW=100          # from 10
+REDIS_MAX_CONNECTIONS=200    # from 20
+CELERY_WORKER_CONCURRENCY=32 # from 4
+```
+
+**Infrastructure changes for 50K → 1M users:**
+
+* [ ] **PgBouncer**: Connection pooling in front of Postgres (**essential at 50K+ users** — async SQLAlchemy pool_size=5 exhausts at ~15 concurrent DB operations; PgBouncer provides 1000+ effective connections without touching Postgres `max_connections`)
 * [ ] **Table partitioning**: `messages` and `run_events` partitioned by month (these tables grow unbounded; without partitioning, `VACUUM` and index maintenance become bottlenecks at 100M+ rows)
-* [ ] **Postgres**: Managed service (RDS, CloudNativePG) with read replicas
-* [ ] **Redis**: Redis Cluster or managed (ElastiCache) with persistence
+* [ ] **Postgres read replicas**: separate reads (context loading, search) from writes (message creation, events). Read traffic is 10-20x write traffic.
+* [ ] **Redis Cluster**: Single Redis tops out at ~100K users (~7 GB). 3 nodes for 100K, 10+ nodes for 1M, Redis Cluster (200+ nodes, ~700 GB) for 10M. Stream sharding by `run_id` prefix.
 * [ ] **Object storage**: S3/MinIO for artifacts, file uploads, large tool outputs
 * [ ] **Composite index for retrieval**: `CREATE INDEX ON memory_items (user_id) WHERE embedding IS NOT NULL` — ensures pgvector filters by user before ANN scan (currently missing; critical at 50M+ memory items)
+
+**Infrastructure changes for 1M → 10M users:**
+
+* [ ] **SSE edge delivery**: CDN or edge proxy for SSE connections (1M concurrent SSE streams = ~430 Mbps bandwidth, requires load balancing across 100+ API instances)
+* [ ] **Horizontal API scaling**: 1000+ API instances behind load balancer with HPA on connection count
+* [ ] **Celery worker fleet**: 256+ workers with queue sharding (10+ queues by task type hash)
+* [ ] **Database sharding**: messages/run_events sharded by user_id for write scalability
 
 ### 12.4 Sandbox in K8s
 

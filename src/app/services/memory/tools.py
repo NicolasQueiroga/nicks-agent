@@ -139,6 +139,10 @@ async def _exec_save(user_id: str, args: dict[str, Any], db: AsyncSession) -> di
         }
     except CoreMemoryLimitError as e:
         return {"status": "error", "message": str(e)}
+    except Exception:
+        logger.exception("tool_core_memory_save_failed", user_id=user_id, key=key)
+        await db.rollback()
+        return {"status": "error", "message": f"Failed to save core memory entry '{key}'."}
 
 
 async def _exec_remove(user_id: str, args: dict[str, Any], db: AsyncSession) -> dict[str, Any]:
@@ -146,19 +150,24 @@ async def _exec_remove(user_id: str, args: dict[str, Any], db: AsyncSession) -> 
     if not key:
         return {"status": "error", "message": "'key' is required."}
 
-    deleted = await delete_core_memory(user_id, key, db)
-    if deleted:
-        logger.info(
-            "tool_core_memory_remove",
-            user_id=user_id,
-            key=key,
-        )
-        return {"status": "ok", "message": f"Removed core memory entry: {key}"}
-    else:
-        return {
-            "status": "not_found",
-            "message": f"No core memory entry with key '{key}' found.",
-        }
+    try:
+        deleted = await delete_core_memory(user_id, key, db)
+        if deleted:
+            logger.info(
+                "tool_core_memory_remove",
+                user_id=user_id,
+                key=key,
+            )
+            return {"status": "ok", "message": f"Removed core memory entry: {key}"}
+        else:
+            return {
+                "status": "not_found",
+                "message": f"No core memory entry with key '{key}' found.",
+            }
+    except Exception:
+        logger.exception("tool_core_memory_remove_failed", user_id=user_id, key=key)
+        await db.rollback()
+        return {"status": "error", "message": f"Failed to remove core memory entry '{key}'."}
 
 
 def get_memory_tool_names() -> set[str]:

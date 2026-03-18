@@ -9,17 +9,35 @@ import httpx
 from app.core.config import get_settings
 from app.core.json import json_loads
 from app.core.logging import get_logger
-from app.services.llm.base import ChatResponse, LLMProvider, LocalModelUnavailable, ToolCall
+from app.services.llm.base import (
+    ChatResponse,
+    LLMProvider,
+    LocalModelUnavailable,
+    OpenAIProviderError,
+    ToolCall,
+    strip_thinking_tags,
+)
 
 logger = get_logger(__name__)
 
 
 def _parse_chat_response(data: dict[str, Any]) -> ChatResponse:
-    """Parse an OpenAI-compatible /chat/completions response into ChatResponse."""
+    """Parse an OpenAI-compatible /chat/completions response into ChatResponse.
+
+    Automatically extracts reasoning output from two sources:
+
+    1. **OpenAI reasoning models** (GPT-5 mini, o-series): reasoning is returned
+       in a dedicated ``reasoning_content`` field on the message.
+    2. **Local reasoning models** (Qwen3, DeepSeek-R1): reasoning is embedded in
+       ``<think>...</think>`` tags within the content.
+
+    The generator never sees raw ``<think>`` tags or ``reasoning_content`` — all
+    reasoning ends up in ``ChatResponse.thinking``.
+    """
     choice = data.get("choices", [{}])[0]
     message = choice.get("message", {})
 
-    content = message.get("content")
+    raw_content = message.get("content") or ""
     tool_calls: list[ToolCall] = []
 
     for tc in message.get("tool_calls", []):
@@ -32,7 +50,21 @@ def _parse_chat_response(data: dict[str, Any]) -> ChatResponse:
             )
         )
 
-    return ChatResponse(content=content, tool_calls=tool_calls)
+    # --- Extract reasoning ---
+    # OpenAI reasoning models return a separate field
+    reasoning_content = message.get("reasoning_content") or ""
+    if reasoning_content:
+        thinking = [reasoning_content]
+        clean_content = raw_content.strip()
+    else:
+        # Local models: strip <think> tags from content
+        clean_content, thinking = strip_thinking_tags(raw_content)
+
+    return ChatResponse(
+        content=clean_content or None,
+        tool_calls=tool_calls,
+        thinking=thinking,
+    )
 
 
 class LocalOpenAICompatibleProvider(LLMProvider):
@@ -51,11 +83,15 @@ class LocalOpenAICompatibleProvider(LLMProvider):
         base_url: str | None = None,
         model: str | None = None,
         timeout: int | None = None,
+        thinking: bool | None = None,
+        model_family: str | None = None,
     ):
         _settings = get_settings()
         self._base_url = (base_url or _settings.local_llm_base_url or "").rstrip("/")
         self._model = model or _settings.local_llm_model
         self._timeout = timeout or _settings.local_llm_timeout
+        self._thinking = thinking if thinking is not None else _settings.local_llm_thinking
+        self._model_family = model_family or _settings.local_llm_model_family
         self._client: httpx.AsyncClient | None = None
 
     @property
@@ -65,6 +101,20 @@ class LocalOpenAICompatibleProvider(LLMProvider):
     @property
     def model(self) -> str:
         return self._model
+
+    @property
+    def supports_native_thinking(self) -> bool:
+        """True for model families that produce ``<think>`` tags (e.g. qwen3, deepseek-r1)."""
+        return self._model_family in ("qwen3", "deepseek")
+
+    def _needs_thinking_kwarg(self) -> bool:
+        """Whether to inject ``chat_template_kwargs: {enable_thinking: True}``.
+
+        Only Qwen3 models served via MLX/vLLM need this explicit kwarg.
+        DeepSeek-R1 produces ``<think>`` blocks without any kwarg.
+        Non-reasoning models (Llama, Gemma, Mistral) would reject it.
+        """
+        return self._thinking and self._model_family == "qwen3"
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -100,11 +150,13 @@ class LocalOpenAICompatibleProvider(LLMProvider):
         """
         client = await self._get_client()
 
-        payload = {
+        payload: dict[str, Any] = {
             "model": self._model,
             "messages": messages,
             "stream": True,
         }
+        if self._needs_thinking_kwarg():
+            payload["chat_template_kwargs"] = {"enable_thinking": True}
 
         try:
             async with client.stream(
@@ -157,6 +209,8 @@ class LocalOpenAICompatibleProvider(LLMProvider):
         }
         if tools:
             payload["tools"] = tools
+        if self._needs_thinking_kwarg():
+            payload["chat_template_kwargs"] = {"enable_thinking": True}
 
         try:
             response = await client.post(
@@ -178,6 +232,46 @@ class LocalOpenAICompatibleProvider(LLMProvider):
             raise LocalModelUnavailable(f"Timeout connecting to {self._base_url}", cause=e)
         except httpx.HTTPError as e:
             raise LocalModelUnavailable(f"HTTP error: {e}", cause=e)
+
+    async def stream_chat_final(
+        self,
+        messages: list[dict[str, Any]],
+    ) -> AsyncIterator[str]:
+        """Stream the final text response with ``<think>`` blocks stripped.
+
+        Some models (Qwen3) produce ``<think>`` blocks even without the
+        ``enable_thinking`` kwarg.  This method streams raw tokens and
+        silently discards everything between ``<think>`` and ``</think>``,
+        yielding only the clean content tokens.
+        """
+        in_thinking = False
+
+        async for token in self.stream_chat(messages):
+            if not in_thinking:
+                if "<think>" in token:
+                    idx = token.find("<think>")
+                    before = token[:idx]
+                    if before:
+                        yield before
+                    in_thinking = True
+                    # Check if </think> is in the same token
+                    after = token[idx + len("<think>") :]
+                    if "</think>" in after:
+                        end_idx = after.find("</think>")
+                        in_thinking = False
+                        remainder = after[end_idx + len("</think>") :]
+                        if remainder:
+                            yield remainder
+                else:
+                    yield token
+            else:
+                # Inside thinking block — discard content
+                if "</think>" in token:
+                    idx = token.find("</think>")
+                    in_thinking = False
+                    after = token[idx + len("</think>") :]
+                    if after:
+                        yield after
 
 
 class OpenAIProvider(LLMProvider):
@@ -207,6 +301,11 @@ class OpenAIProvider(LLMProvider):
     @property
     def model(self) -> str:
         return self._model
+
+    @property
+    def supports_native_thinking(self) -> bool:
+        """OpenAI reasoning models (o-series, GPT-5 mini) return ``reasoning_content``."""
+        return True
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -239,30 +338,43 @@ class OpenAIProvider(LLMProvider):
             "stream": True,
         }
 
-        async with client.stream(
-            "POST",
-            "/chat/completions",
-            json=payload,
-        ) as response:
-            if response.status_code != 200:
-                error_text = await response.aread()
-                raise Exception(f"OpenAI API error {response.status_code}: {error_text.decode()}")
+        try:
+            async with client.stream(
+                "POST",
+                "/chat/completions",
+                json=payload,
+            ) as response:
+                if response.status_code != 200:
+                    error_text = await response.aread()
+                    raise OpenAIProviderError(
+                        f"OpenAI API error {response.status_code}: {error_text.decode()}",
+                        status_code=response.status_code,
+                    )
 
-            async for line in response.aiter_lines():
-                if not line:
-                    continue
-                if line.startswith("data: "):
-                    data = line[6:]
-                    if data == "[DONE]":
-                        break
-                    try:
-                        chunk = json_loads(data)
-                        delta = chunk.get("choices", [{}])[0].get("delta", {})
-                        content = delta.get("content")
-                        if content:
-                            yield content
-                    except Exception:
+                async for line in response.aiter_lines():
+                    if not line:
                         continue
+                    if line.startswith("data: "):
+                        data = line[6:]
+                        if data == "[DONE]":
+                            break
+                        try:
+                            chunk = json_loads(data)
+                            delta = chunk.get("choices", [{}])[0].get("delta", {})
+                            content = delta.get("content")
+                            if content:
+                                yield content
+                        except Exception:
+                            continue
+
+        except OpenAIProviderError:
+            raise
+        except httpx.ConnectError as e:
+            raise OpenAIProviderError(f"Cannot connect to OpenAI API: {e}", cause=e)
+        except httpx.TimeoutException as e:
+            raise OpenAIProviderError(f"Timeout connecting to OpenAI API: {e}", cause=e)
+        except httpx.HTTPError as e:
+            raise OpenAIProviderError(f"OpenAI HTTP error: {e}", cause=e)
 
     async def chat_complete(
         self,
@@ -280,12 +392,25 @@ class OpenAIProvider(LLMProvider):
         if tools:
             payload["tools"] = tools
 
-        response = await client.post("/chat/completions", json=payload)
-        if response.status_code != 200:
-            raise Exception(f"OpenAI API error {response.status_code}: {response.text}")
+        try:
+            response = await client.post("/chat/completions", json=payload)
+            if response.status_code != 200:
+                raise OpenAIProviderError(
+                    f"OpenAI API error {response.status_code}: {response.text}",
+                    status_code=response.status_code,
+                )
 
-        data = json_loads(response.content)
-        return _parse_chat_response(data)
+            data = json_loads(response.content)
+            return _parse_chat_response(data)
+
+        except OpenAIProviderError:
+            raise
+        except httpx.ConnectError as e:
+            raise OpenAIProviderError(f"Cannot connect to OpenAI API: {e}", cause=e)
+        except httpx.TimeoutException as e:
+            raise OpenAIProviderError(f"Timeout connecting to OpenAI API: {e}", cause=e)
+        except httpx.HTTPError as e:
+            raise OpenAIProviderError(f"OpenAI HTTP error: {e}", cause=e)
 
 
 class StubProvider(LLMProvider):

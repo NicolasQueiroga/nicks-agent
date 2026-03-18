@@ -1,6 +1,6 @@
 """Core memory service — CRUD, Redis cache, and prompt formatting."""
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -78,20 +78,16 @@ async def upsert_core_memory(
     """
     settings = get_settings()
 
-    # Check entry limit
+    # Single query: count total entries + check if this key exists (saves a DB round trip)
     count_result = await db.execute(
-        select(UserCoreMemory.id).where(UserCoreMemory.user_id == user_id)
+        select(
+            func.count(UserCoreMemory.id),
+            func.count(UserCoreMemory.id).filter(UserCoreMemory.key == key),
+        ).where(UserCoreMemory.user_id == user_id)
     )
-    existing_count = len(count_result.all())
-
-    # Check if this key already exists (update doesn't increase count)
-    exists_result = await db.execute(
-        select(UserCoreMemory.id).where(
-            UserCoreMemory.user_id == user_id,
-            UserCoreMemory.key == key,
-        )
-    )
-    is_update = exists_result.scalar_one_or_none() is not None
+    row = count_result.one()
+    existing_count: int = row[0]
+    is_update = row[1] > 0
 
     if not is_update and existing_count >= settings.core_memory_max_entries:
         raise CoreMemoryLimitError(
@@ -104,7 +100,7 @@ async def upsert_core_memory(
         .values(user_id=user_id, key=key, value=value)
         .on_conflict_do_update(
             constraint="uq_user_core_memory_user_key",
-            set_={"value": value, "updated_at": UserCoreMemory.__table__.c.updated_at.default},
+            set_={"value": value, "updated_at": func.now()},
         )
         .returning(UserCoreMemory)
     )
