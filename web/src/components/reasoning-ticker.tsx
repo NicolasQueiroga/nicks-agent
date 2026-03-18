@@ -32,12 +32,15 @@ import {
 // Tool icon helper
 // ---------------------------------------------------------------------------
 
-function getToolIcon(name: string) {
-  if (name.startsWith('exec_bash') || name === 'bash') return Terminal
-  if (name.startsWith('web_search') || name === 'search') return Globe
-  if (name.startsWith('core_memory') || name.startsWith('memory')) return Brain
-  if (name.startsWith('file_')) return FileText
-  return Wrench
+/** Returns a rendered icon element — NOT a component constructor — to satisfy
+ *  react-hooks/static-components (no dynamic component creation in render). */
+function renderToolIcon(name: string, className: string) {
+  if (name.startsWith('exec_bash') || name === 'bash') return <Terminal className={className} />
+  if (name.startsWith('web_search') || name === 'search') return <Globe className={className} />
+  if (name.startsWith('core_memory') || name.startsWith('memory'))
+    return <Brain className={className} />
+  if (name.startsWith('file_')) return <FileText className={className} />
+  return <Wrench className={className} />
 }
 
 // ---------------------------------------------------------------------------
@@ -98,11 +101,7 @@ function ExpandedStepRow({ step }: ExpandedStepRowProps) {
             onClick={() => setToolExpanded((p) => !p)}
             className="flex items-center gap-1 text-[11px] text-muted-foreground/35 hover:text-muted-foreground/60 transition-colors"
           >
-            {step.tool &&
-              (() => {
-                const Icon = getToolIcon(step.tool.name)
-                return <Icon className="h-2.5 w-2.5 shrink-0" />
-              })()}
+            {step.tool && renderToolIcon(step.tool.name, 'h-2.5 w-2.5 shrink-0')}
             <ChevronRight
               className={cn(
                 'h-2.5 w-2.5 shrink-0 transition-transform duration-150',

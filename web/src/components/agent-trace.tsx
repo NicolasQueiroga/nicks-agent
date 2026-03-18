@@ -18,12 +18,14 @@ import { formatDurationMs } from '@/lib/thinking-utils'
 // Tool icon by name
 // ---------------------------------------------------------------------------
 
-function getToolIcon(name: string) {
-  if (name.startsWith('exec_bash') || name === 'bash') return Terminal
-  if (name.startsWith('web_search') || name === 'search') return Globe
-  if (name.startsWith('core_memory')) return Brain
-  if (name.startsWith('file_')) return FileText
-  return Wrench
+/** Returns a rendered icon element — NOT a component constructor — to satisfy
+ *  react-hooks/static-components (no dynamic component creation in render). */
+function renderToolIcon(name: string, className: string) {
+  if (name.startsWith('exec_bash') || name === 'bash') return <Terminal className={className} />
+  if (name.startsWith('web_search') || name === 'search') return <Globe className={className} />
+  if (name.startsWith('core_memory')) return <Brain className={className} />
+  if (name.startsWith('file_')) return <FileText className={className} />
+  return <Wrench className={className} />
 }
 
 // ---------------------------------------------------------------------------
@@ -48,10 +50,11 @@ function formatArgsShort(args: Record<string, unknown>): string {
 
 function ToolStepCard({ step, defaultExpanded = false }: ToolStepCardProps) {
   const [expanded, setExpanded] = useState(defaultExpanded)
-  const Icon = getToolIcon(step.name)
   const isRunning = step.status === 'running'
   const isError = step.status === 'done_error'
   const hasDetails = Object.keys(step.args).length > 0 || step.result
+
+  const toolIconClass = `h-3 w-3 shrink-0 ${isRunning ? 'text-blue-400' : 'text-orange-400/80'}`
 
   return (
     <div className="text-xs">
@@ -74,10 +77,8 @@ function ToolStepCard({ step, defaultExpanded = false }: ToolStepCardProps) {
           <span className="h-3 w-3 shrink-0" />
         )}
 
-        {/* Tool icon */}
-        <Icon
-          className={`h-3 w-3 shrink-0 ${isRunning ? 'text-blue-400' : 'text-orange-400/80'}`}
-        />
+        {/* Tool icon — called as a function, not used as a component constructor */}
+        {renderToolIcon(step.name, toolIconClass)}
 
         {/* Tool name */}
         <span className="font-mono font-medium text-foreground/70">{step.name}</span>
