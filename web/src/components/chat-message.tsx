@@ -19,9 +19,8 @@ import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
 import { CopyButton } from '@/components/ui/copy-button'
 import { EventTimeline } from '@/components/event-timeline'
-import { ThinkingBubble } from '@/components/thinking-bubble'
-import { AgentSteps } from '@/components/agent-trace'
-import { buildToolStepsFromEvents, formatDurationMs } from '@/lib/thinking-utils'
+import { ReasoningTicker } from '@/components/reasoning-ticker'
+import { buildReasoningStepsFromEvents } from '@/lib/thinking-utils'
 import { api } from '@/api/client'
 import { runStatusConfig, formatTime, formatFullTime, formatDuration } from '@/lib/run-utils'
 import { STALE_TIME_5M, REFETCH_INTERVAL_ACTIVE } from '@/lib/constants'
@@ -76,15 +75,8 @@ export function ChatMessage({ message, run, isHighlighted = false, onCopyLink }:
       run?.status === 'running' || run?.status === 'queued' ? REFETCH_INTERVAL_ACTIVE : false,
   })
 
-  // Build per-tool-call steps from run events
-  const toolSteps = runDetails?.events ? buildToolStepsFromEvents(runDetails.events) : []
-
-  // Extract thinking summary from run.thinking events (pure reasoning, no tools)
-  const thinkingEvent = runDetails?.events?.find(
-    (e) => e.type === 'run.thinking' && (e.data?.summary as string) === 'Thinking'
-  )
-  const thinkingSummary = thinkingEvent?.data?.summary as string | undefined
-  const thinkingDurationMs = thinkingEvent?.data?.duration_ms as number | undefined
+  // Build unified reasoning steps from run events for ReasoningTicker
+  const reasoningSteps = runDetails?.events ? buildReasoningStepsFromEvents(runDetails.events) : []
 
   // Cancel mutation
   const cancelMutation = useMutation({
@@ -178,18 +170,9 @@ export function ChatMessage({ message, run, isHighlighted = false, onCopyLink }:
             )}
           </div>
 
-          {/* Thinking + tool steps — above the message bubble */}
-          {isAssistant && (thinkingSummary || toolSteps.length > 0) && (
-            <div className="space-y-1">
-              {thinkingSummary && (
-                <ThinkingBubble
-                  summary={thinkingSummary}
-                  isDone={true}
-                  durationLabel={formatDurationMs(thinkingDurationMs)}
-                />
-              )}
-              {toolSteps.length > 0 && <AgentSteps steps={toolSteps} collapsed />}
-            </div>
+          {/* Reasoning ticker — above the message bubble (past messages, not active) */}
+          {isAssistant && reasoningSteps.length > 0 && (
+            <ReasoningTicker steps={reasoningSteps} isActive={false} />
           )}
 
           {/* Message Bubble */}
