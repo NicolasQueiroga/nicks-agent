@@ -41,6 +41,11 @@ from app.schemas.thread import (
     CreateThreadRequest,
     ThreadResponse,
 )
+from app.schemas.tool import (
+    CreateToolRequest,
+    ToolResponse,
+    UpdateToolRequest,
+)
 from app.schemas.user import (
     CreateUserRequest,
     RegenerateKeyResponse,
@@ -80,6 +85,9 @@ __all__ = [
     "RunStatsResponse",
     "SSEEvent",
     "ThreadResponse",
+    "ToolResponse",
+    "CreateToolRequest",
+    "UpdateToolRequest",
     "UpsertCoreMemoryRequest",
     "UserResponse",
     "UserWithKeyResponse",

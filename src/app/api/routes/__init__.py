@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.api.routes import admin, core_memory, health, messages, runs, threads, users
+from app.api.routes import admin, core_memory, health, messages, runs, threads, tools, users
 
 router = APIRouter()
 
@@ -14,4 +14,5 @@ router.include_router(threads.router, prefix="/v1/threads", tags=["Threads"])
 router.include_router(messages.router, prefix="/v1/threads", tags=["Messages"])
 router.include_router(messages.simple_router, prefix="/v1/messages", tags=["Messages"])
 router.include_router(runs.router, prefix="/v1/runs", tags=["Runs"])
+router.include_router(tools.router, prefix="/v1/admin/tools", tags=["Tools"])
 router.include_router(admin.router, prefix="/v1/admin", tags=["Admin"])
