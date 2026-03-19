@@ -52,6 +52,13 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         # Clean up runs left in incomplete state from previous shutdown
         await cleanup_stale_runs()
 
+        # Seed system tools
+        from app.db.session import get_db_context
+        from app.services.tools.seed import seed_system_tools
+
+        async with get_db_context() as seed_db:
+            await seed_system_tools(seed_db)
+
         # Initialize LLM provider
         initialize_provider()
 

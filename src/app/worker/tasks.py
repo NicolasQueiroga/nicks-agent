@@ -435,6 +435,122 @@ def enqueue_embed_messages(
 
 
 @celery_app.task(
+    name="app.worker.tasks.embed_memory_items",
+    queue="embedding",
+    autoretry_for=(Exception,),
+    retry_kwargs={"max_retries": 3},
+    retry_backoff=True,
+    retry_backoff_max=60,
+    retry_jitter=True,
+)
+def embed_memory_items(item_ids: list[str], user_id: str | None = None) -> dict[str, Any]:
+    """
+    Embed archival memory items that don't yet have embeddings.
+
+    Similar to ``embed_messages`` but operates on ``MemoryItem`` rows directly
+    (archival items inserted by the agent have no source message).
+
+    Args:
+        item_ids: List of MemoryItem IDs to embed
+        user_id: User who owns the items (for logging)
+
+    Returns:
+        Dict with task result information
+    """
+
+    async def _embed() -> dict[str, Any]:
+        from app.db.models import MemoryItem
+        from app.services.embedding.selector import get_embedding_provider
+        from app.services.redis.cache import compute_content_hash
+
+        provider = get_embedding_provider()
+        embedded = 0
+
+        async with get_db_context() as db:
+            result = await db.execute(select(MemoryItem).where(MemoryItem.id.in_(item_ids)))
+            items = result.scalars().all()
+
+            for item in items:
+                if item.embedding is not None:
+                    continue
+                if not item.text or not item.text.strip():
+                    continue
+
+                embedding = await provider.embed_single(item.text)
+                item.embedding = embedding
+                item.embedding_model = provider.model
+                item.content_hash = compute_content_hash(item.text)
+                embedded += 1
+
+            if embedded > 0:
+                await db.commit()
+
+        return {"embedded": embedded, "total": len(items)}
+
+    result: dict[str, Any] = _run_async(_embed())
+
+    logger.info(
+        "embed_memory_items_completed",
+        item_ids=item_ids,
+        user_id=user_id,
+        **result,
+    )
+
+    return result
+
+
+def enqueue_embed_archival_items(
+    item_ids: list[str],
+    user_id: str,
+) -> str | None:
+    """Enqueue embedding for archival memory items.
+
+    Uses Celery if configured, otherwise runs as an asyncio background task.
+    Mirrors :func:`enqueue_embed_messages` but operates on ``MemoryItem`` rows
+    directly (archival items have no source message).
+
+    Args:
+        item_ids: MemoryItem IDs to embed.
+        user_id: User who owns the items.
+
+    Returns:
+        Celery task ID if using Celery, None otherwise.
+    """
+    if settings.use_celery:
+        task = embed_memory_items.delay(item_ids, user_id)
+        task_id: str = task.id
+        logger.info(
+            "archival_embed_enqueued",
+            task_id=task_id,
+            item_count=len(item_ids),
+            user_id=user_id,
+        )
+        return task_id
+    else:
+        import asyncio
+
+        from app.services.tools.executor import _embed_archival_item_async
+
+        async def _embed_all() -> None:
+            for item_id in item_ids:
+                logger.info("archival_embed_scheduling", item_id=item_id)
+                await _embed_archival_item_async(item_id, user_id)
+
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(_embed_all())
+        except RuntimeError:
+            pass
+
+        logger.info(
+            "archival_embed_enqueued_asyncio",
+            item_count=len(item_ids),
+            user_id=user_id,
+        )
+        return None
+
+
+@celery_app.task(
     name="app.worker.tasks.reembed_all",
     queue="embedding",
     time_limit=3600,  # 1 hour hard limit for full re-embed

@@ -19,12 +19,6 @@ from app.services.llm.selector import (
     stream_final_with_fallback,
 )
 from app.services.memory.packer import pack_context
-from app.services.memory.tools import (
-    MEMORY_TOOLS,
-    execute_memory_tool,
-    format_tool_result_for_llm,
-    get_memory_tool_names,
-)
 from app.services.redis.cache import compute_prompt_hash, get_cached_response, set_cached_response
 from app.services.redis.events import emit_event, emit_events_batch
 from app.services.redis.memory import sync_message_to_memory
@@ -33,6 +27,8 @@ from app.services.runs.lock import (
     is_cancellation_requested,
     release_run_lock,
 )
+from app.services.tools.executor import execute_tool, format_tool_result_for_llm
+from app.services.tools.registry import get_active_tools, get_tool_type_map
 
 logger = get_logger(__name__)
 
@@ -297,8 +293,9 @@ async def run_generation(
                 # =============================================================
 
                 settings = get_settings()
-                memory_tool_names = get_memory_tool_names()
-                tools = MEMORY_TOOLS if user_id else None
+                tool_defs = await get_active_tools(db) if user_id else None
+                tool_type_map = await get_tool_type_map(db) if user_id else {}
+                tools = tool_defs
                 used_tools = False  # track if any tool calls happened
                 iteration = 0  # visible outside the loop for metadata
 
@@ -306,6 +303,7 @@ async def run_generation(
                 # We track per-iteration duration so the frontend can show
                 # "💭 Checking preferences · 12.4s" next to each step.
                 iteration_durations: list[int] = []  # ms per iteration
+                archival_item_ids: list[str] = []  # IDs for post-commit embedding
 
                 for iteration in range(settings.agent_max_iterations):
                     if await is_cancellation_requested(run_id):
@@ -385,15 +383,20 @@ async def run_generation(
                         await emit_event(run_id, "tool.started", started_event_data, seq)
 
                         tool_result: dict[str, Any]
-                        if tc.name in memory_tool_names and user_id:
-                            tool_result = await execute_memory_tool(
-                                tc.name, tc.arguments, user_id, db
+                        if tc.name in tool_type_map and user_id:
+                            tool_result = await execute_tool(
+                                tc.name, tc.arguments, user_id, db, tool_type_map
                             )
                         else:
                             tool_result = {
                                 "status": "error",
                                 "message": f"Unknown tool: {tc.name}",
                             }
+
+                        # Collect archival item IDs for post-commit embedding
+                        archival_id = tool_result.pop("_archival_item_id", None)
+                        if archival_id:
+                            archival_item_ids.append(archival_id)
 
                         tool_duration_ms = int((time.monotonic() - tool_start) * 1000)
 
@@ -701,6 +704,20 @@ async def run_generation(
                     logger.warning(
                         "embed_trigger_failed",
                         run_id=run_id,
+                        error=str(embed_err),
+                    )
+
+            # --- Embed archival memory items created during tool calls ---
+            if archival_item_ids:
+                try:
+                    from app.worker.tasks import enqueue_embed_archival_items
+
+                    enqueue_embed_archival_items(archival_item_ids, user_id or "")
+                except Exception as embed_err:
+                    logger.warning(
+                        "archival_embed_trigger_failed",
+                        run_id=run_id,
+                        item_ids=archival_item_ids,
                         error=str(embed_err),
                     )
 

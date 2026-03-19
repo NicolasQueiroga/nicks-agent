@@ -35,10 +35,13 @@ logger = get_logger(__name__)
 # ---------------------------------------------------------------------------
 
 _SYSTEM_PROMPT = (
-    "You are a helpful assistant with memory capabilities. "
-    "You have tools to save and remove facts about the user. "
-    "When the user tells you personal information (name, location, "
-    "preferences, etc.), use core_memory_save to remember it. "
+    "You are a helpful assistant with memory capabilities.\n"
+    "You have tools that let you manage your memory about the user.\n"
+    "When the user shares personal information, save it to core memory "
+    "with core_memory_save.\n"
+    "When you need to recall something, use recall_memory_search.\n"
+    "For important facts that don't belong in core memory, use "
+    "archival_memory_insert to store them in long-term archival memory.\n"
     "When asked to forget something, use core_memory_remove."
 )
 
