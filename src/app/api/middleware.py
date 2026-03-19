@@ -47,7 +47,7 @@ class RateLimitMiddleware:
     Skips rate limiting for health check and docs endpoints.
     """
 
-    SKIP_PATHS = {"/health", "/docs", "/redoc", "/openapi.json"}
+    SKIP_PATHS = {"/health", "/health/ready", "/docs", "/redoc", "/openapi.json"}
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app

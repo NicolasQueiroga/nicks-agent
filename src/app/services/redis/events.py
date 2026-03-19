@@ -162,12 +162,15 @@ async def stream_events(
     last_id: str = "0-0",
     block_ms: int = 5000,
     timeout_seconds: int = 300,
-) -> AsyncIterator[tuple[str, dict[str, Any]]]:
-    """
-    Stream events from a run's Redis Stream as an async iterator.
+) -> AsyncIterator[tuple[str | None, dict[str, Any] | None]]:
+    """Stream events from a run's Redis Stream as an async iterator.
 
     Yields events as they become available, blocking between reads.
     Stops when a terminal event is received (run.completed, run.failed, error).
+
+    Periodically yields ``(None, None)`` as a **heartbeat** sentinel so
+    the SSE layer can emit ``: keepalive`` comments and prevent proxy
+    idle-timeout disconnections.
 
     Args:
         run_id: The run identifier
@@ -176,13 +179,16 @@ async def stream_events(
         timeout_seconds: Overall timeout in seconds
 
     Yields:
-        Tuples of (entry_id, parsed_event_data)
+        Tuples of (entry_id, parsed_event_data) for real events, or
+        (None, None) for heartbeat signals.
     """
     redis = await get_redis()
     stream_key = _run_stream_key(run_id)
     current_id = last_id
 
     start_time = time.monotonic()
+    last_event_time = start_time
+    heartbeat_interval = float(get_settings().sse_heartbeat_interval_seconds)
     terminal_events = {"run.completed", "run.failed", "error"}
 
     while True:
@@ -195,6 +201,11 @@ async def stream_events(
         events = await read_events(run_id, last_id=current_id, block_ms=block_ms, count=50)
 
         if not events:
+            # Emit heartbeat if enough time has passed since last event
+            if time.monotonic() - last_event_time >= heartbeat_interval:
+                yield None, None
+                last_event_time = time.monotonic()
+
             # Check if stream exists but is empty (run might have completed)
             exists = await redis.exists(stream_key)
             if not exists:
@@ -204,6 +215,7 @@ async def stream_events(
 
         for entry_id, raw_data in events:
             current_id = entry_id
+            last_event_time = time.monotonic()
 
             # Parse the event data
             event_type = raw_data.get("type", "unknown")

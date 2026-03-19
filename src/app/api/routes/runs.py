@@ -762,13 +762,18 @@ async def stream_run_events(
                         logger.info("sse_client_disconnected", run_id=run_id)
                         return
 
-            # Stream from Redis for real-time events
+            # Stream from Redis for real-time events (with heartbeat support)
             async for entry_id, event in stream_events(
                 run_id,
                 last_id=last_id,
                 block_ms=5000,
                 timeout_seconds=300,
             ):
+                # Heartbeat sentinel — emit SSE comment to keep connection alive
+                if entry_id is None:
+                    yield ": keepalive\n\n"
+                    continue
+
                 # Format as SSE
                 event_type = event.get("type", "message")
                 event_data = json_dumps(event.get("data", {}))
