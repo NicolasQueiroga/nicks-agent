@@ -104,6 +104,17 @@ class Settings(BaseSettings):
     # Agent loop (Phase 7 preview — memory tools)
     agent_max_iterations: int = Field(default=10)  # Max tool-call iterations per run
 
+    # Circuit breaker (Phase 7.0.1 — graceful degradation)
+    circuit_breaker_failure_threshold: int = Field(default=3)  # Consecutive failures → OPEN
+    circuit_breaker_cooldown_seconds: float = Field(default=30.0)  # OPEN → HALF-OPEN cooldown
+
+    # SSE heartbeat (Phase 7.0.1)
+    sse_heartbeat_interval_seconds: int = Field(default=15)  # Keepalive comment interval
+
+    # Backpressure (Phase 7.0.1)
+    backpressure_enabled: bool = Field(default=True)  # Enable queue-depth check
+    backpressure_max_active_runs: int = Field(default=50)  # Max queued+running before 503
+
     # Connection pools
     db_pool_size: int = Field(default=5)
     db_max_overflow: int = Field(default=10)

@@ -29,6 +29,14 @@ class OpenAIProviderError(Exception):
         self.cause = cause
 
 
+class CircuitOpenError(Exception):
+    """Raised when a provider's circuit breaker is in the OPEN state."""
+
+    def __init__(self, message: str = "Circuit breaker is open", provider: str = "unknown"):
+        super().__init__(message)
+        self.provider = provider
+
+
 def strip_thinking_tags(content: str) -> tuple[str, list[str]]:
     """Strip ``<think>...</think>`` blocks from LLM output.
 

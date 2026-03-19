@@ -1,4 +1,4 @@
-"""LLM provider selection and fallback logic."""
+"""LLM provider selection and fallback logic with circuit-breaker protection."""
 
 from collections.abc import AsyncIterator
 from typing import Any
@@ -7,10 +7,12 @@ from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.services.llm.base import (
     ChatResponse,
+    CircuitOpenError,
     LLMProvider,
     LocalModelUnavailable,
     OpenAIProviderError,
 )
+from app.services.llm.circuit_breaker import get_circuit_breaker
 from app.services.llm.providers import (
     LocalOpenAICompatibleProvider,
     OpenAIProvider,
@@ -19,15 +21,20 @@ from app.services.llm.providers import (
 
 logger = get_logger(__name__)
 
-# Global provider instances
+# ── provider exceptions that trigger fallback ────────────────────────
+_PROVIDER_ERRORS = (LocalModelUnavailable, OpenAIProviderError, CircuitOpenError)
+
+# ── global provider instances ────────────────────────────────────────
 _primary_provider: LLMProvider | None = None
 _fallback_provider: LLMProvider | None = None
 _stub_provider: StubProvider = StubProvider()
 
 
+# ── initialisation ───────────────────────────────────────────────────
+
+
 def initialize_provider() -> LLMProvider:
-    """
-    Initialize the LLM provider based on configuration.
+    """Initialize the LLM provider based on configuration.
 
     Selection logic:
     1. If LOCAL_LLM_BASE_URL is set -> LocalOpenAICompatibleProvider
@@ -78,8 +85,7 @@ def initialize_provider() -> LLMProvider:
 
 
 def get_provider() -> LLMProvider:
-    """
-    Get the current LLM provider.
+    """Get the current LLM provider.
 
     Returns:
         The primary provider, or stub if not initialized
@@ -89,90 +95,122 @@ def get_provider() -> LLMProvider:
     return _primary_provider
 
 
+# ── circuit-breaker helpers ──────────────────────────────────────────
+
+
+def _check_breaker(provider: LLMProvider) -> None:
+    """Raise ``CircuitOpenError`` if *provider*'s circuit is open."""
+    breaker = get_circuit_breaker(provider.name)
+    breaker.is_available()  # raises CircuitOpenError when open
+
+
+def _record_success(provider: LLMProvider) -> None:
+    get_circuit_breaker(provider.name).record_success()
+
+
+def _record_failure(provider: LLMProvider) -> None:
+    get_circuit_breaker(provider.name).record_failure()
+
+
+# ── streaming helpers ────────────────────────────────────────────────
+
+
+async def _try_stream(
+    provider: LLMProvider,
+    messages: list[dict[str, Any]],
+    *,
+    final: bool = False,
+) -> AsyncIterator[str]:
+    """Eagerly start a stream on *provider* (circuit-checked).
+
+    Args:
+        provider: The LLM provider to stream from
+        messages: Chat messages
+        final: If True, use ``stream_chat_final`` (no ``<think>`` tags)
+
+    Returns:
+        An async iterator yielding tokens.
+
+    Raises:
+        CircuitOpenError, LocalModelUnavailable, OpenAIProviderError,
+        StopAsyncIteration — all are retryable via fallback.
+    """
+    _check_breaker(provider)
+
+    stream = provider.stream_chat_final(messages) if final else provider.stream_chat(messages)
+    first_token = await stream.__anext__()
+
+    # First token arrived — provider is alive
+    _record_success(provider)
+
+    async def _chain() -> AsyncIterator[str]:
+        yield first_token
+        async for token in stream:
+            yield token
+
+    return _chain()
+
+
+async def _stream_with_fallback_impl(
+    messages: list[dict[str, Any]],
+    *,
+    final: bool = False,
+    log_prefix: str = "llm",
+) -> tuple[AsyncIterator[str], str, str]:
+    """Shared implementation for both stream selectors."""
+    provider = get_provider()
+
+    # -- try primary ---------------------------------------------------
+    try:
+        iterator = await _try_stream(provider, messages, final=final)
+        return iterator, provider.name, provider.model
+    except (*_PROVIDER_ERRORS, StopAsyncIteration) as e:
+        _record_failure(provider) if not isinstance(e, CircuitOpenError) else None
+        logger.warning(f"{log_prefix}_primary_failed", provider=provider.name, error=str(e))
+    except Exception as e:
+        _record_failure(provider)
+        logger.error(f"{log_prefix}_unexpected_error", provider=provider.name, error=str(e))
+
+    # -- try fallback --------------------------------------------------
+    if _fallback_provider is not None:
+        try:
+            iterator = await _try_stream(_fallback_provider, messages, final=final)
+            return iterator, _fallback_provider.name, _fallback_provider.model
+        except Exception as fallback_err:
+            _record_failure(_fallback_provider) if not isinstance(
+                fallback_err, CircuitOpenError
+            ) else None
+            logger.warning(
+                f"{log_prefix}_fallback_also_failed",
+                provider=_fallback_provider.name,
+                error=str(fallback_err),
+            )
+
+    # -- stub (never circuit-broken) -----------------------------------
+    logger.warning(f"{log_prefix}_using_stub", reason="All providers failed")
+    return _stub_provider.stream_chat(messages), _stub_provider.name, _stub_provider.model
+
+
+# ── public selectors ─────────────────────────────────────────────────
+
+
 async def stream_with_fallback(
     messages: list[dict[str, Any]],
 ) -> tuple[AsyncIterator[str], str, str]:
-    """
-    Stream chat completion with automatic fallback.
+    """Stream chat completion with automatic fallback and circuit breaker.
 
-    If the primary provider fails, falls back to OpenAI (if configured)
-    or the stub provider.
-
-    Args:
-        messages: List of message dicts
+    If the primary provider's circuit is open, skips directly to fallback.
 
     Returns:
         Tuple of (token iterator, provider name, model name)
     """
-    provider = get_provider()
-
-    async def _try_stream(p: LLMProvider) -> AsyncIterator[str]:
-        """Eagerly start the stream to detect connection errors early."""
-        stream = p.stream_chat(messages)
-        # Pull the first token to force the connection attempt
-        first_token = await stream.__anext__()
-
-        async def _chain() -> AsyncIterator[str]:
-            yield first_token
-            async for token in stream:
-                yield token
-
-        return _chain()
-
-    try:
-        iterator = await _try_stream(provider)
-        return iterator, provider.name, provider.model
-
-    except (LocalModelUnavailable, OpenAIProviderError, StopAsyncIteration) as e:
-        logger.warning(
-            "llm_primary_failed",
-            provider=provider.name,
-            error=str(e),
-        )
-
-        # Try fallback
-        if _fallback_provider is not None:
-            logger.info("llm_fallback_activated", provider=_fallback_provider.name)
-            try:
-                iterator = await _try_stream(_fallback_provider)
-                return iterator, _fallback_provider.name, _fallback_provider.model
-            except Exception as fallback_err:
-                logger.warning(
-                    "llm_fallback_also_failed",
-                    provider=_fallback_provider.name,
-                    error=str(fallback_err),
-                )
-
-        # Use stub as last resort
-        logger.warning("llm_using_stub", reason="No fallback configured or fallback failed")
-        return _stub_provider.stream_chat(messages), _stub_provider.name, _stub_provider.model
-
-    except Exception as e:
-        logger.error(
-            "llm_unexpected_error",
-            provider=provider.name,
-            error=str(e),
-        )
-
-        # For unexpected errors, also try fallback chain
-        if _fallback_provider is not None:
-            try:
-                iterator = await _try_stream(_fallback_provider)
-                return iterator, _fallback_provider.name, _fallback_provider.model
-            except Exception as fallback_err:
-                logger.warning(
-                    "llm_unexpected_fallback_also_failed",
-                    provider=_fallback_provider.name,
-                    error=str(fallback_err),
-                )
-
-        return _stub_provider.stream_chat(messages), _stub_provider.name, _stub_provider.model
+    return await _stream_with_fallback_impl(messages, final=False, log_prefix="llm")
 
 
 async def stream_final_with_fallback(
     messages: list[dict[str, Any]],
 ) -> tuple[AsyncIterator[str], str, str]:
-    """Stream the final text response (thinking disabled) with automatic fallback.
+    """Stream the final text response (thinking disabled) with fallback.
 
     Uses ``stream_chat_final`` instead of ``stream_chat`` — this suppresses
     ``<think>`` tags on Qwen3 so the stream is clean.
@@ -180,132 +218,57 @@ async def stream_final_with_fallback(
     Returns:
         Tuple of (token iterator, provider name, model name)
     """
-    provider = get_provider()
-
-    async def _try_stream(p: LLMProvider) -> AsyncIterator[str]:
-        """Eagerly start the stream to detect connection errors early."""
-        stream = p.stream_chat_final(messages)
-        first_token = await stream.__anext__()
-
-        async def _chain() -> AsyncIterator[str]:
-            yield first_token
-            async for token in stream:
-                yield token
-
-        return _chain()
-
-    try:
-        iterator = await _try_stream(provider)
-        return iterator, provider.name, provider.model
-
-    except (LocalModelUnavailable, OpenAIProviderError, StopAsyncIteration) as e:
-        logger.warning(
-            "llm_stream_final_primary_failed",
-            provider=provider.name,
-            error=str(e),
-        )
-
-        # Try fallback
-        if _fallback_provider is not None:
-            logger.info("llm_stream_final_fallback_activated", provider=_fallback_provider.name)
-            try:
-                iterator = await _try_stream(_fallback_provider)
-                return iterator, _fallback_provider.name, _fallback_provider.model
-            except Exception as fallback_err:
-                logger.warning(
-                    "llm_stream_final_fallback_also_failed",
-                    provider=_fallback_provider.name,
-                    error=str(fallback_err),
-                )
-
-        # Use stub as last resort
-        logger.warning("llm_stream_final_using_stub", reason="All providers failed")
-        return _stub_provider.stream_chat(messages), _stub_provider.name, _stub_provider.model
-
-    except Exception as e:
-        logger.error(
-            "llm_stream_final_unexpected_error",
-            provider=provider.name,
-            error=str(e),
-        )
-
-        if _fallback_provider is not None:
-            try:
-                iterator = await _try_stream(_fallback_provider)
-                return iterator, _fallback_provider.name, _fallback_provider.model
-            except Exception as fallback_err:
-                logger.warning(
-                    "llm_stream_final_unexpected_fallback_failed",
-                    provider=_fallback_provider.name,
-                    error=str(fallback_err),
-                )
-
-        return _stub_provider.stream_chat(messages), _stub_provider.name, _stub_provider.model
+    return await _stream_with_fallback_impl(messages, final=True, log_prefix="llm_stream_final")
 
 
 async def complete_with_fallback(
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]] | None = None,
 ) -> tuple[ChatResponse, str, str]:
-    """Non-streaming chat completion with automatic fallback.
-
-    Mirrors ``stream_with_fallback`` but returns a full ``ChatResponse``
-    (with optional tool calls) instead of a token iterator.
+    """Non-streaming chat completion with automatic fallback and circuit breaker.
 
     Returns:
         Tuple of (ChatResponse, provider name, model name)
     """
     provider = get_provider()
 
+    # -- try primary ---------------------------------------------------
     try:
+        _check_breaker(provider)
         response = await provider.chat_complete(messages, tools)
+        _record_success(provider)
         return response, provider.name, provider.model
-
-    except (LocalModelUnavailable, OpenAIProviderError) as e:
-        logger.warning(
-            "llm_complete_primary_failed",
-            provider=provider.name,
-            error=str(e),
-        )
-
-        # Try fallback
-        if _fallback_provider is not None:
-            logger.info("llm_complete_fallback_activated", provider=_fallback_provider.name)
-            try:
-                response = await _fallback_provider.chat_complete(messages, tools)
-                return response, _fallback_provider.name, _fallback_provider.model
-            except Exception as fallback_err:
-                logger.warning(
-                    "llm_complete_fallback_also_failed",
-                    provider=_fallback_provider.name,
-                    error=str(fallback_err),
-                )
-
-        # Stub as last resort (no tool support)
-        logger.warning("llm_complete_using_stub", reason="All providers failed")
-        response = await _stub_provider.chat_complete(messages)
-        return response, _stub_provider.name, _stub_provider.model
-
+    except (*_PROVIDER_ERRORS,) as e:
+        _record_failure(provider) if not isinstance(e, CircuitOpenError) else None
+        logger.warning("llm_complete_primary_failed", provider=provider.name, error=str(e))
     except Exception as e:
-        logger.error(
-            "llm_complete_unexpected_error",
-            provider=provider.name,
-            error=str(e),
-        )
+        _record_failure(provider)
+        logger.error("llm_complete_unexpected_error", provider=provider.name, error=str(e))
 
-        if _fallback_provider is not None:
-            try:
-                response = await _fallback_provider.chat_complete(messages, tools)
-                return response, _fallback_provider.name, _fallback_provider.model
-            except Exception as fallback_err:
-                logger.warning(
-                    "llm_complete_unexpected_fallback_failed",
-                    provider=_fallback_provider.name,
-                    error=str(fallback_err),
-                )
+    # -- try fallback --------------------------------------------------
+    if _fallback_provider is not None:
+        try:
+            _check_breaker(_fallback_provider)
+            response = await _fallback_provider.chat_complete(messages, tools)
+            _record_success(_fallback_provider)
+            return response, _fallback_provider.name, _fallback_provider.model
+        except Exception as fallback_err:
+            _record_failure(_fallback_provider) if not isinstance(
+                fallback_err, CircuitOpenError
+            ) else None
+            logger.warning(
+                "llm_complete_fallback_also_failed",
+                provider=_fallback_provider.name,
+                error=str(fallback_err),
+            )
 
-        response = await _stub_provider.chat_complete(messages)
-        return response, _stub_provider.name, _stub_provider.model
+    # -- stub (never circuit-broken) -----------------------------------
+    logger.warning("llm_complete_using_stub", reason="All providers failed")
+    response = await _stub_provider.chat_complete(messages)
+    return response, _stub_provider.name, _stub_provider.model
+
+
+# ── accessors ────────────────────────────────────────────────────────
 
 
 def get_fallback_provider() -> LLMProvider | None:
