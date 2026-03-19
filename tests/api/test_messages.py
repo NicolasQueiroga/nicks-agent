@@ -203,6 +203,7 @@ async def test_create_message_success(mock_db, mock_redis, monkeypatch):
     mock_db.flush = mock_flush
     mock_db.refresh = mock_refresh
     mock_db.commit = mock_commit
+    mock_db.scalar = AsyncMock(return_value=0)  # backpressure: 0 active runs
 
     # Mock Redis
     from app.services.redis import client as redis_client

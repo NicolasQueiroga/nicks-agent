@@ -3,7 +3,7 @@
 from uuid import uuid7
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.api.deps import ApiKey, CurrentUser, DbSession
 from app.api.routes.runs import stream_run_events
@@ -130,6 +130,29 @@ async def _create_message_internal(
     Raises:
         HTTPException: On conflict or error
     """
+    # Backpressure: reject if too many runs are already active
+    from app.core.config import get_settings
+
+    bp_settings = get_settings()
+    if bp_settings.backpressure_enabled:
+        active_count = await db.scalar(
+            select(func.count(Run.id))
+            .where(Run.status.in_(["queued", "running"]))
+            .where(Run.deleted_at.is_(None))
+        )
+        if active_count is not None and active_count >= bp_settings.backpressure_max_active_runs:
+            logger.warning(
+                "backpressure_rejected",
+                active_runs=active_count,
+                max_active=bp_settings.backpressure_max_active_runs,
+                thread_id=thread_id,
+            )
+            raise HTTPException(
+                status_code=503,
+                detail="Server is busy — too many active runs. Retry shortly.",
+                headers={"Retry-After": "5"},
+            )
+
     # Check idempotency first
     if idempotency_key:
         is_duplicate, cached_msg_id, cached_run_id = await check_idempotency(idempotency_key)
