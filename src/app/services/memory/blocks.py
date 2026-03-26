@@ -266,7 +266,7 @@ async def ensure_default_blocks(user_id: str, db: AsyncSession) -> int:
             .on_conflict_do_nothing(constraint="uq_memory_blocks_user_label")
         )
         result = await db.execute(stmt)
-        if result.rowcount and result.rowcount > 0:  # type: ignore[union-attr]
+        if getattr(result, "rowcount", 0) > 0:
             created += 1
 
     if created > 0:

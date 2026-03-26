@@ -16,55 +16,86 @@ logger = get_logger(__name__)
 
 SYSTEM_TOOLS: list[dict[str, Any]] = [
     {
-        "name": "core_memory_save",
-        "display_name": "Save Core Memory",
+        "name": "core_memory_append",
+        "display_name": "Append to Memory Block",
         "description": (
-            "Save or update a fact about the user in core memory. "
-            "Core memory is always visible to you in every conversation. "
-            "Use this to remember important user details like their name, "
-            "preferences, timezone, language, projects, etc. "
-            "If the key already exists, its value will be updated."
+            "Append content to a memory block. Memory blocks are always "
+            "visible to you in every conversation. Each block has a label "
+            "(e.g. 'human' for user facts). Use this to add new information "
+            "you've learned about the user, such as their name, preferences, "
+            "projects, or anything worth remembering."
         ),
         "parameters_schema": {
             "type": "object",
             "properties": {
-                "key": {
+                "label": {
                     "type": "string",
                     "description": (
-                        "Short label for the fact (e.g. 'name', 'timezone', "
-                        "'preferred_language', 'current_project'). "
-                        "Use lowercase_snake_case."
+                        "The block label to append to (e.g. 'human'). "
+                        "Check your current memory blocks to see available labels."
                     ),
                 },
-                "value": {
+                "content": {
                     "type": "string",
                     "description": (
-                        "The value to store. Can be a single word, a sentence, "
-                        "or a short paragraph."
+                        "The text to append. Can be a fact, observation, or note. "
+                        "Will be added on a new line at the end of the block."
                     ),
                 },
             },
-            "required": ["key", "value"],
+            "required": ["label", "content"],
+        },
+        "tool_type": "memory",
+    },
+    {
+        "name": "core_memory_replace",
+        "display_name": "Replace in Memory Block",
+        "description": (
+            "Find and replace text within a memory block. Use this to "
+            "update outdated information (e.g. changing a user's current "
+            "project or correcting a fact). The old_text must match exactly."
+        ),
+        "parameters_schema": {
+            "type": "object",
+            "properties": {
+                "label": {
+                    "type": "string",
+                    "description": "The block label to edit (e.g. 'human').",
+                },
+                "old_text": {
+                    "type": "string",
+                    "description": "The exact text to find and replace.",
+                },
+                "new_text": {
+                    "type": "string",
+                    "description": "The replacement text.",
+                },
+            },
+            "required": ["label", "old_text", "new_text"],
         },
         "tool_type": "memory",
     },
     {
         "name": "core_memory_remove",
-        "display_name": "Remove Core Memory",
+        "display_name": "Remove from Memory Block",
         "description": (
-            "Remove a fact from the user's core memory. "
-            "Use this when a fact is no longer relevant or the user "
-            "asks you to forget something."
+            "Remove specific content from a memory block. Use this when "
+            "a fact is no longer relevant or the user asks you to forget "
+            "something. The content must match exactly."
         ),
         "parameters_schema": {
             "type": "object",
             "properties": {
-                "key": {
+                "label": {
                     "type": "string",
-                    "description": "The key of the fact to remove.",
+                    "description": "The block label to remove from (e.g. 'human').",
+                },
+                "content": {
+                    "type": "string",
+                    "description": "The exact text to remove from the block.",
                 },
             },
-            "required": ["key"],
+            "required": ["label", "content"],
         },
         "tool_type": "memory",
     },
