@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.0](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.8.0...v0.9.0) (2026-03-26)
+
+
+### Features
+
+* graceful degradation ([#44](https://github.com/NicolasQueiroga/nicks-agent/issues/44)) ([7ca9fee](https://github.com/NicolasQueiroga/nicks-agent/commit/7ca9fee658cef3a6ef45009787d9e12ea73f12d5))
+* memory blocks ([#47](https://github.com/NicolasQueiroga/nicks-agent/issues/47)) ([2745103](https://github.com/NicolasQueiroga/nicks-agent/commit/2745103bf0e85820f442cb657947c52a42321ea1))
+* tool registry ([#46](https://github.com/NicolasQueiroga/nicks-agent/issues/46)) ([1910925](https://github.com/NicolasQueiroga/nicks-agent/commit/19109251b8a5964fe9279e9e3eb23f391a2ea093))
+
 ## [0.8.0](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.7.0...v0.8.0) (2026-03-18)
 
 
