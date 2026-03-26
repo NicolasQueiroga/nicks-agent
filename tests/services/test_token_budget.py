@@ -28,6 +28,16 @@ class TestEnforceTokenBudget:
         s.context_max_tokens = max_tokens
         return s
 
+    def test_zero_budget_skips_trimming(self):
+        """context_max_tokens=0 means unlimited — no trimming at all."""
+        msgs = [
+            {"role": "system", "content": "x" * 1000000},
+            {"role": "user", "content": "y" * 1000000},
+        ]
+        with patch("app.services.memory.packer.get_settings", return_value=self._mock_settings(0)):
+            result = _enforce_token_budget(msgs)
+        assert len(result) == 2  # unchanged
+
     def test_under_budget_no_change(self):
         """Messages under budget are returned unchanged."""
         msgs = [

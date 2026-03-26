@@ -98,7 +98,7 @@ class TestPackContext:
 
         assert len(result) == 2
         assert result[0]["role"] == "system"
-        assert "helpful assistant" in result[0]["content"]
+        assert "assistente prestativo" in result[0]["content"]
         assert result[1]["role"] == "user"
 
     @pytest.mark.asyncio
@@ -186,7 +186,7 @@ class TestPackContext:
 
         # System message has all three sections
         system = result[0]["content"]
-        assert "helpful assistant" in system
+        assert "assistente prestativo" in system
         assert "Name: Nicolas" in system
         assert "User likes Python" in system
 

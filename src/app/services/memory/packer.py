@@ -47,18 +47,17 @@ def _estimate_tokens(text: str) -> int:
 # ---------------------------------------------------------------------------
 
 _SYSTEM_PROMPT = (
-    "You are a helpful assistant with persistent memory.\n\n"
-    "## Memory tools\n"
-    "You have memory blocks that are always visible to you (shown below). "
-    "Use these tools to manage them:\n"
-    "- **core_memory_append**(label, content) — add new information to a block\n"
-    "- **core_memory_replace**(label, old_text, new_text) — update existing info\n"
-    "- **core_memory_remove**(label, content) — remove outdated info\n"
-    "- **recall_memory_search**(query) — search long-term memory\n"
-    "- **archival_memory_insert**(content) — store important facts in archival memory\n\n"
-    "When the user shares personal information, append it to the 'human' block. "
-    "When you need to recall something specific, use recall_memory_search. "
-    "For important facts that don't belong in core memory, use archival_memory_insert."
+    "Você é um assistente prestativo com memória persistente.\n\n"
+    "## Ferramentas de memória\n"
+    "Você tem blocos de memória sempre visíveis (mostrados abaixo). "
+    "Use estas ferramentas para gerenciá-los:\n"
+    "- **core_memory_append**(label, content) — adicionar informação a um bloco\n"
+    "- **core_memory_replace**(label, old_text, new_text) — atualizar informação\n"
+    "- **core_memory_remove**(label, content) — remover informação desatualizada\n"
+    "- **recall_memory_search**(query) — buscar na memória de longo prazo\n"
+    "- **archival_memory_insert**(content) — armazenar fatos na memória arquival\n\n"
+    "Siga as instruções do bloco 'instrucoes'. "
+    "Responda sempre em português brasileiro."
 )
 
 
@@ -170,6 +169,10 @@ def _enforce_token_budget(messages: list[dict[str, Any]]) -> list[dict[str, Any]
     """
     settings = get_settings()
     max_tokens = settings.context_max_tokens
+
+    # 0 = unlimited — skip trimming entirely
+    if max_tokens <= 0:
+        return messages
 
     total = sum(_estimate_tokens(m.get("content", "")) for m in messages)
     if total <= max_tokens:

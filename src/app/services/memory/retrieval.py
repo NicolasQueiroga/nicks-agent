@@ -233,16 +233,18 @@ async def _recall_fts(
     k: int,
 ) -> list[dict[str, Any]]:
     """PostgreSQL full-text search using GIN index on fts_vector."""
+    fts_lang = get_settings().memory_fts_language
+
     sql = sa_text("""
         SELECT
             id,
             text,
             type,
-            ts_rank(fts_vector, to_tsquery('english', :tsquery)) AS rank,
+            ts_rank(fts_vector, to_tsquery(:fts_lang, :tsquery)) AS rank,
             created_at
         FROM memory_items
         WHERE user_id = :user_id
-          AND fts_vector @@ to_tsquery('english', :tsquery)
+          AND fts_vector @@ to_tsquery(:fts_lang, :tsquery)
         ORDER BY rank DESC
         LIMIT :k
     """)
@@ -250,7 +252,7 @@ async def _recall_fts(
     try:
         result = await db.execute(
             sql,
-            {"user_id": user_id, "tsquery": tsquery, "k": k},
+            {"user_id": user_id, "tsquery": tsquery, "k": k, "fts_lang": fts_lang},
         )
         rows = result.all()
     except Exception as exc:

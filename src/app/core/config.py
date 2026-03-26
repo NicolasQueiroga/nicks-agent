@@ -102,6 +102,7 @@ class Settings(BaseSettings):
     memory_recall_threshold: float = Field(default=0.5)  # Max cosine distance (lower = stricter)
 
     # Hybrid search (Phase 7.2)
+    memory_fts_language: str = Field(default="portuguese")  # Postgres FTS dictionary
     memory_recall_hybrid_enabled: bool = Field(default=True)  # Enable FTS + RRF merge
     memory_recall_candidate_multiplier: int = Field(
         default=3
@@ -116,9 +117,7 @@ class Settings(BaseSettings):
     )  # 1.0 = pure relevance, 0.0 = pure diversity
 
     # Context budget (Phase 7.2 — prevent overflow)
-    context_max_tokens: int = Field(
-        default=30000
-    )  # Max tokens for LLM context (reserve ~2K for response)
+    context_max_tokens: int = Field(default=0)  # 0 = unlimited (no trimming)
 
     # Agent loop (Phase 7 preview — memory tools)
     agent_max_iterations: int = Field(default=10)  # Max tool-call iterations per run

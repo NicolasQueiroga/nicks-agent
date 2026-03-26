@@ -1,13 +1,31 @@
 """Query expansion for hybrid search — stop words and keyword extraction.
 
 Extracts significant keywords from a query for PostgreSQL full-text search.
-Stop words are filtered to improve BM25 precision.  Only English is supported
-for now; multi-language can be added when needed.
+Stop words for both Portuguese (BR) and English are filtered to improve
+BM25 precision.  Portuguese is the primary language; English is included
+because the agent may store technical terms in English.
 """
 
 import re
 
 # fmt: off
+PORTUGUESE_STOP_WORDS: frozenset[str] = frozenset({
+    "a", "ao", "aos", "aquela", "aquelas", "aquele", "aqueles", "aquilo",
+    "as", "até", "com", "como", "da", "das", "de", "dela", "delas",
+    "dele", "deles", "depois", "do", "dos", "e", "ela", "elas", "ele",
+    "eles", "em", "entre", "era", "essa", "essas", "esse", "esses",
+    "esta", "estas", "este", "estes", "estou", "eu", "foi", "for",
+    "foram", "há", "isso", "isto", "já", "lhe", "lhes", "mais", "mas",
+    "me", "mesmo", "meu", "meus", "minha", "minhas", "muito", "na",
+    "nas", "não", "nem", "no", "nos", "nós", "nossa", "nossas", "nosso",
+    "nossos", "num", "numa", "nuns", "numas", "o", "os", "ou", "para",
+    "pela", "pelas", "pelo", "pelos", "por", "pra", "pro", "qual",
+    "quando", "que", "quem", "são", "se", "sem", "ser", "seu", "seus",
+    "sou", "sua", "suas", "só", "também", "te", "tem", "tinha", "tô", "tu",
+    "tua", "tuas", "tudo", "um", "uma", "umas", "uns", "vai", "você",
+    "vocês",
+})
+
 ENGLISH_STOP_WORDS: frozenset[str] = frozenset({
     "a", "an", "and", "are", "as", "at", "be", "been", "being", "but", "by",
     "can", "could", "did", "do", "does", "done", "each", "for", "from", "get",
@@ -23,6 +41,9 @@ ENGLISH_STOP_WORDS: frozenset[str] = frozenset({
     "your",
 })
 # fmt: on
+
+# Merged set — PT-BR primary, English for technical terms
+STOP_WORDS: frozenset[str] = PORTUGUESE_STOP_WORDS | ENGLISH_STOP_WORDS
 
 _WORD_RE = re.compile(r"[\w]+", re.UNICODE)
 
@@ -44,21 +65,21 @@ def extract_keywords(query: str) -> list[str]:
         List of lowercase keywords suitable for FTS search.
     """
     tokens = _WORD_RE.findall(query.lower())
-    return [t for t in tokens if t not in ENGLISH_STOP_WORDS and len(t) >= _MIN_KEYWORD_LEN]
+    return [t for t in tokens if t not in STOP_WORDS and len(t) >= _MIN_KEYWORD_LEN]
 
 
 def build_tsquery(keywords: list[str]) -> str:
     """Build a PostgreSQL tsquery string from keywords.
 
-    Joins keywords with ``&`` (AND) for strict matching.  Returns empty
+    Joins keywords with ``|`` (OR) for broader matching.  Returns empty
     string if no keywords (caller should fall back to semantic-only).
 
     Example::
 
-        build_tsquery(["python", "async"]) → "python & async"
+        build_tsquery(["corinthians", "joga"]) → "corinthians | joga"
     """
     if not keywords:
         return ""
     # Escape single quotes to prevent injection
     safe = [kw.replace("'", "''") for kw in keywords]
-    return " & ".join(safe)
+    return " | ".join(safe)

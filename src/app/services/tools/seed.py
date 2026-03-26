@@ -17,13 +17,12 @@ logger = get_logger(__name__)
 SYSTEM_TOOLS: list[dict[str, Any]] = [
     {
         "name": "core_memory_append",
-        "display_name": "Append to Memory Block",
+        "display_name": "Adicionar à Memória",
         "description": (
-            "Append content to a memory block. Memory blocks are always "
-            "visible to you in every conversation. Each block has a label "
-            "(e.g. 'human' for user facts). Use this to add new information "
-            "you've learned about the user, such as their name, preferences, "
-            "projects, or anything worth remembering."
+            "Adicionar conteúdo a um bloco de memória. Os blocos estão sempre "
+            "visíveis em toda conversa. Cada bloco tem um label "
+            "(ex: 'human' para fatos do usuário, 'memoria' para lições). "
+            "Use para salvar informações novas sobre o usuário."
         ),
         "parameters_schema": {
             "type": "object",
@@ -31,15 +30,15 @@ SYSTEM_TOOLS: list[dict[str, Any]] = [
                 "label": {
                     "type": "string",
                     "description": (
-                        "The block label to append to (e.g. 'human'). "
-                        "Check your current memory blocks to see available labels."
+                        "O label do bloco (ex: 'human', 'memoria'). "
+                        "Veja seus blocos de memória atuais para labels disponíveis."
                     ),
                 },
                 "content": {
                     "type": "string",
                     "description": (
-                        "The text to append. Can be a fact, observation, or note. "
-                        "Will be added on a new line at the end of the block."
+                        "O texto a adicionar. Pode ser um fato, observação ou nota. "
+                        "Será adicionado em nova linha no final do bloco."
                     ),
                 },
             },
@@ -49,26 +48,26 @@ SYSTEM_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "core_memory_replace",
-        "display_name": "Replace in Memory Block",
+        "display_name": "Substituir na Memória",
         "description": (
-            "Find and replace text within a memory block. Use this to "
-            "update outdated information (e.g. changing a user's current "
-            "project or correcting a fact). The old_text must match exactly."
+            "Encontrar e substituir texto em um bloco de memória. Use para "
+            "atualizar informações desatualizadas (ex: mudar projeto atual "
+            "do usuário ou corrigir um fato). O old_text deve ser exato."
         ),
         "parameters_schema": {
             "type": "object",
             "properties": {
                 "label": {
                     "type": "string",
-                    "description": "The block label to edit (e.g. 'human').",
+                    "description": "O label do bloco a editar (ex: 'human').",
                 },
                 "old_text": {
                     "type": "string",
-                    "description": "The exact text to find and replace.",
+                    "description": "O texto exato a encontrar e substituir.",
                 },
                 "new_text": {
                     "type": "string",
-                    "description": "The replacement text.",
+                    "description": "O texto de substituição.",
                 },
             },
             "required": ["label", "old_text", "new_text"],
@@ -77,22 +76,22 @@ SYSTEM_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "core_memory_remove",
-        "display_name": "Remove from Memory Block",
+        "display_name": "Remover da Memória",
         "description": (
-            "Remove specific content from a memory block. Use this when "
-            "a fact is no longer relevant or the user asks you to forget "
-            "something. The content must match exactly."
+            "Remover conteúdo específico de um bloco de memória. Use quando "
+            "um fato não é mais relevante ou o usuário pede para esquecer "
+            "algo. O conteúdo deve ser exato."
         ),
         "parameters_schema": {
             "type": "object",
             "properties": {
                 "label": {
                     "type": "string",
-                    "description": "The block label to remove from (e.g. 'human').",
+                    "description": "O label do bloco (ex: 'human').",
                 },
                 "content": {
                     "type": "string",
-                    "description": "The exact text to remove from the block.",
+                    "description": "O texto exato a remover do bloco.",
                 },
             },
             "required": ["label", "content"],
@@ -101,23 +100,23 @@ SYSTEM_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "recall_memory_search",
-        "display_name": "Search Memory",
+        "display_name": "Buscar Memória",
         "description": (
-            "Search your long-term memory for relevant information. "
-            "Use this when passive recall didn't surface what you need, "
-            "or when you want to check if you've seen something before. "
-            "Returns the most relevant memories ranked by similarity."
+            "Buscar informações relevantes na memória de longo prazo. "
+            "Use quando a memória passiva não trouxe o que precisa, "
+            "ou quando quiser verificar se já viu algo antes. "
+            "Retorna as memórias mais relevantes ordenadas por similaridade."
         ),
         "parameters_schema": {
             "type": "object",
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "Natural language search query.",
+                    "description": "Consulta em linguagem natural.",
                 },
                 "k": {
                     "type": "integer",
-                    "description": "Maximum number of results to return (default 5).",
+                    "description": "Número máximo de resultados (padrão 5).",
                 },
             },
             "required": ["query"],
@@ -126,12 +125,12 @@ SYSTEM_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "archival_memory_insert",
-        "display_name": "Insert Archival Memory",
+        "display_name": "Inserir Memória Arquival",
         "description": (
-            "Store an important fact, observation, or note in long-term "
-            "archival memory.  Unlike core memory (always visible), archival "
-            "memories are searchable via recall_memory_search.  Use this for "
-            "information worth remembering that doesn't belong in core memory."
+            "Armazenar um fato, observação ou nota importante na memória "
+            "arquival de longo prazo. Diferente da memória principal (sempre "
+            "visível), memórias arquivais são buscáveis via recall_memory_search. "
+            "Use para informações que valem lembrar mas não cabem na memória principal."
         ),
         "parameters_schema": {
             "type": "object",
