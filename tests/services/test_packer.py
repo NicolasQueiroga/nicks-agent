@@ -53,6 +53,19 @@ class TestFormatRecalledMemories:
         assert "- [document] Some fact ()" in result
 
 
+MOCK_BLOCKS = [
+    {
+        "id": "block-1",
+        "label": "human",
+        "description": "What I've learned about the person.",
+        "value": "Name: Nicolas",
+        "char_limit": 100000,
+        "is_read_only": False,
+        "updated_at": "2026-03-08T00:00:00",
+    },
+]
+
+
 class TestPackContext:
     """Tests for full context assembly."""
 
@@ -74,10 +87,10 @@ class TestPackContext:
         """With user_id, system message should be first."""
         from app.services.memory import packer as mod
 
-        mock_get_core = AsyncMock(return_value=[])
+        mock_get_blocks = AsyncMock(return_value=[])
         mock_recall = AsyncMock(return_value=[])
         mock_get_or_load = AsyncMock(return_value=[{"role": "user", "content": "hello"}])
-        monkeypatch.setattr(mod, "get_core_memory", mock_get_core)
+        monkeypatch.setattr(mod, "get_memory_blocks", mock_get_blocks)
         monkeypatch.setattr(mod, "recall_memories", mock_recall)
         monkeypatch.setattr(mod, "get_or_load_messages", mock_get_or_load)
 
@@ -89,30 +102,31 @@ class TestPackContext:
         assert result[1]["role"] == "user"
 
     @pytest.mark.asyncio
-    async def test_core_memory_included_in_system(self, mock_db, monkeypatch):
-        """Core memory entries should appear in the system message."""
+    async def test_memory_blocks_included_in_system(self, mock_db, monkeypatch):
+        """Memory blocks should appear in the system message with XML tags."""
         from app.services.memory import packer as mod
 
-        mock_get_core = AsyncMock(
-            return_value=[{"key": "name", "value": "Nicolas", "updated_at": "2026-03-08T00:00:00"}]
-        )
+        mock_get_blocks = AsyncMock(return_value=MOCK_BLOCKS)
         mock_recall = AsyncMock(return_value=[])
         mock_get_or_load = AsyncMock(return_value=[])
-        monkeypatch.setattr(mod, "get_core_memory", mock_get_core)
+        monkeypatch.setattr(mod, "get_memory_blocks", mock_get_blocks)
         monkeypatch.setattr(mod, "recall_memories", mock_recall)
         monkeypatch.setattr(mod, "get_or_load_messages", mock_get_or_load)
 
         result = await pack_context("user-1", "thread-1", "hello", mock_db)
 
         system_msg = result[0]["content"]
-        assert "name: Nicolas" in system_msg
+        assert "<memory_blocks>" in system_msg
+        assert '<block label="human">' in system_msg
+        assert "Name: Nicolas" in system_msg
+        assert "</memory_blocks>" in system_msg
 
     @pytest.mark.asyncio
     async def test_recalled_memories_included_in_system(self, mock_db, monkeypatch):
         """Recalled memories should appear in the system message."""
         from app.services.memory import packer as mod
 
-        mock_get_core = AsyncMock(return_value=[])
+        mock_get_blocks = AsyncMock(return_value=[])
         mock_recall = AsyncMock(
             return_value=[
                 {
@@ -124,7 +138,7 @@ class TestPackContext:
             ]
         )
         mock_get_or_load = AsyncMock(return_value=[])
-        monkeypatch.setattr(mod, "get_core_memory", mock_get_core)
+        monkeypatch.setattr(mod, "get_memory_blocks", mock_get_blocks)
         monkeypatch.setattr(mod, "recall_memories", mock_recall)
         monkeypatch.setattr(mod, "get_or_load_messages", mock_get_or_load)
 
@@ -136,12 +150,10 @@ class TestPackContext:
 
     @pytest.mark.asyncio
     async def test_message_order_is_correct(self, mock_db, monkeypatch):
-        """Order: system (with core + recalled) -> conversation history."""
+        """Order: system (with blocks + recalled) -> conversation history."""
         from app.services.memory import packer as mod
 
-        mock_get_core = AsyncMock(
-            return_value=[{"key": "name", "value": "Nicolas", "updated_at": "2026-03-08T00:00:00"}]
-        )
+        mock_get_blocks = AsyncMock(return_value=MOCK_BLOCKS)
         mock_recall = AsyncMock(
             return_value=[
                 {
@@ -159,7 +171,7 @@ class TestPackContext:
                 {"role": "user", "content": "tell me about python"},
             ]
         )
-        monkeypatch.setattr(mod, "get_core_memory", mock_get_core)
+        monkeypatch.setattr(mod, "get_memory_blocks", mock_get_blocks)
         monkeypatch.setattr(mod, "recall_memories", mock_recall)
         monkeypatch.setattr(mod, "get_or_load_messages", mock_get_or_load)
 
@@ -175,7 +187,7 @@ class TestPackContext:
         # System message has all three sections
         system = result[0]["content"]
         assert "helpful assistant" in system
-        assert "name: Nicolas" in system
+        assert "Name: Nicolas" in system
         assert "User likes Python" in system
 
     @pytest.mark.asyncio
@@ -183,10 +195,10 @@ class TestPackContext:
         """Empty query string should skip recall (no embedding call)."""
         from app.services.memory import packer as mod
 
-        mock_get_core = AsyncMock(return_value=[])
+        mock_get_blocks = AsyncMock(return_value=[])
         mock_recall = AsyncMock(return_value=[])
         mock_get_or_load = AsyncMock(return_value=[])
-        monkeypatch.setattr(mod, "get_core_memory", mock_get_core)
+        monkeypatch.setattr(mod, "get_memory_blocks", mock_get_blocks)
         monkeypatch.setattr(mod, "recall_memories", mock_recall)
         monkeypatch.setattr(mod, "get_or_load_messages", mock_get_or_load)
 

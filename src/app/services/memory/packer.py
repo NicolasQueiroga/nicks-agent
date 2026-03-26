@@ -3,8 +3,8 @@
 Centralises the prompt-assembly logic that was previously inlined in the
 generator.  The packer composes four layers in order:
 
-1. **System prompt** — tool instructions + core memory facts
-2. **Recalled memories** — semantically relevant long-term context (pgvector)
+1. **System prompt** — tool instructions + memory blocks + recalled memories
+2. **Recalled memories** — semantically relevant long-term context (hybrid search)
 3. **Short-term conversation history** — recent messages from Redis / DB
 
 This separation keeps the generator focused on orchestration (streaming,
@@ -12,10 +12,10 @@ events, cancellation) while the packer owns *what* goes into the prompt.
 
 Design for scale:
 - Each layer is fetched independently (Redis, pgvector, Postgres) so they
-  can be parallelised with ``asyncio.gather`` in a future optimisation pass.
+  can be parallelised with ``asyncio.gather``.
 - The recalled-memories block is bounded by ``memory_recall_k`` (default 5)
   and only included when relevant results exist — no wasted tokens.
-- Core memory is cached in Redis (1h TTL) to avoid per-request DB hits.
+- Memory blocks are cached in Redis (1h TTL) to avoid per-request DB hits.
 """
 
 import asyncio
@@ -24,7 +24,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
-from app.services.memory.core import format_core_memory_for_prompt, get_core_memory
+from app.services.memory.blocks import format_blocks_for_prompt, get_memory_blocks
 from app.services.memory.retrieval import recall_memories
 from app.services.redis.memory import get_or_load_messages
 
@@ -35,14 +35,18 @@ logger = get_logger(__name__)
 # ---------------------------------------------------------------------------
 
 _SYSTEM_PROMPT = (
-    "You are a helpful assistant with memory capabilities.\n"
-    "You have tools that let you manage your memory about the user.\n"
-    "When the user shares personal information, save it to core memory "
-    "with core_memory_save.\n"
-    "When you need to recall something, use recall_memory_search.\n"
-    "For important facts that don't belong in core memory, use "
-    "archival_memory_insert to store them in long-term archival memory.\n"
-    "When asked to forget something, use core_memory_remove."
+    "You are a helpful assistant with persistent memory.\n\n"
+    "## Memory tools\n"
+    "You have memory blocks that are always visible to you (shown below). "
+    "Use these tools to manage them:\n"
+    "- **core_memory_append**(label, content) — add new information to a block\n"
+    "- **core_memory_replace**(label, old_text, new_text) — update existing info\n"
+    "- **core_memory_remove**(label, content) — remove outdated info\n"
+    "- **recall_memory_search**(query) — search long-term memory\n"
+    "- **archival_memory_insert**(content) — store important facts in archival memory\n\n"
+    "When the user shares personal information, append it to the 'human' block. "
+    "When you need to recall something specific, use recall_memory_search. "
+    "For important facts that don't belong in core memory, use archival_memory_insert."
 )
 
 
@@ -96,28 +100,27 @@ async def pack_context(
     """
     llm_messages: list[dict[str, Any]] = []
 
-    # --- 1. System message (tool instructions + core memory + recalled memories) ---
+    # --- 1. System message (tool instructions + memory blocks + recalled memories) ---
     if user_id:
         system_parts: list[str] = [_SYSTEM_PROMPT]
 
-        # Fetch core memory and recalled memories in parallel (major latency win:
-        # recall_memories does an embedding call + pgvector query, ~50-150ms saved).
-        # History fetch runs concurrently too since it hits Redis/DB independently.
-        core_task = get_core_memory(user_id, db)
+        # Fetch memory blocks, recalled memories, and history in parallel
+        # (major latency win: recall does embedding + pgvector, ~50-150ms saved).
+        blocks_task = get_memory_blocks(user_id, db)
         recall_task = recall_memories(user_id, query, db) if query else None
         history_task = get_or_load_messages(thread_id, db)
 
         if recall_task is not None:
-            core_entries, memories, messages = await asyncio.gather(
-                core_task, recall_task, history_task
+            blocks, memories, messages = await asyncio.gather(
+                blocks_task, recall_task, history_task
             )
         else:
-            core_entries, messages = await asyncio.gather(core_task, history_task)
+            blocks, messages = await asyncio.gather(blocks_task, history_task)
             memories = []
 
-        core_prompt = format_core_memory_for_prompt(core_entries)
-        if core_prompt:
-            system_parts.append(core_prompt)
+        blocks_prompt = format_blocks_for_prompt(blocks)
+        if blocks_prompt:
+            system_parts.append(blocks_prompt)
 
         recalled_prompt = format_recalled_memories(memories)
         if recalled_prompt:
