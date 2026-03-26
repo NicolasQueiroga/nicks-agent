@@ -81,7 +81,7 @@ async def main() -> None:
             headers=headers,
             json={"display_name": TEST_NAME, "email": TEST_EMAIL, "timezone": "America/Sao_Paulo"},
         )
-        if resp.status_code == 200:
+        if resp.status_code in (200, 201):
             user_data = resp.json()
             user_id = user_data["user"]["id"]
             user_key = user_data["api_key"]
@@ -100,7 +100,12 @@ async def main() -> None:
             if not user_id:
                 print("  ERROR: Could not find existing user")
                 return
-            user_key = ADMIN_KEY  # use admin key for existing user
+            # Re-gen key for existing user
+            resp3 = await client.post(f"/v1/users/{user_id}/regenerate-key", headers=headers)
+            if resp3.status_code in (200, 201):
+                user_key = resp3.json().get("api_key", ADMIN_KEY)
+            else:
+                user_key = ADMIN_KEY
             print(f"  Found user: {user_id}")
         else:
             print(f"  ERROR: {resp.status_code} {resp.text}")
@@ -218,7 +223,7 @@ async def main() -> None:
                 headers=user_headers,
                 json={"content": query},
             )
-            if resp.status_code != 200:
+            if resp.status_code not in (200, 201):
                 print(f"  ERROR: {resp.status_code} {resp.text}")
                 continue
 

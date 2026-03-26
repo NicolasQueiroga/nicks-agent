@@ -210,7 +210,7 @@ async def _recall_semantic(
 
     return [
         {
-            "id": row.id,
+            "id": str(row.id),
             "text": row.text,
             "type": row.type,
             "score": round(1.0 - float(row.distance), 4),  # convert distance → similarity
@@ -263,7 +263,7 @@ async def _recall_fts(
     # Normalise FTS rank to [0, 1] range
     return [
         {
-            "id": row.id,
+            "id": str(row.id),
             "text": row.text,
             "type": row.type,
             "score": round(float(row.rank) / (1.0 + float(row.rank)), 4),
