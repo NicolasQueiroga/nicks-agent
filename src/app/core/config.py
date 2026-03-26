@@ -115,6 +115,11 @@ class Settings(BaseSettings):
         default=0.7
     )  # 1.0 = pure relevance, 0.0 = pure diversity
 
+    # Context budget (Phase 7.2 — prevent overflow)
+    context_max_tokens: int = Field(
+        default=30000
+    )  # Max tokens for LLM context (reserve ~2K for response)
+
     # Agent loop (Phase 7 preview — memory tools)
     agent_max_iterations: int = Field(default=10)  # Max tool-call iterations per run
 

@@ -23,12 +23,24 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.services.memory.blocks import format_blocks_for_prompt, get_memory_blocks
 from app.services.memory.retrieval import recall_memories
 from app.services.redis.memory import get_or_load_messages
 
 logger = get_logger(__name__)
+
+
+def _estimate_tokens(text: str) -> int:
+    """Fast token count approximation (~3.3 chars/token for English).
+
+    Conservative estimate — better to over-count than under-count when
+    enforcing a budget.  Can be swapped to tiktoken later if precision
+    matters.
+    """
+    return len(text) // 3
+
 
 # ---------------------------------------------------------------------------
 # System prompt (shared across runs; extracted as constant for clarity)
@@ -134,6 +146,9 @@ async def pack_context(
     # --- 2. Short-term conversation history ---
     llm_messages.extend({"role": m["role"], "content": m["content"]} for m in messages)
 
+    # --- 3. Token budget enforcement ---
+    llm_messages = _enforce_token_budget(llm_messages)
+
     logger.debug(
         "context_packed",
         user_id=user_id,
@@ -142,3 +157,60 @@ async def pack_context(
     )
 
     return llm_messages
+
+
+def _enforce_token_budget(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Trim context to fit within the configured token budget.
+
+    Trimming strategy (in order of preference):
+    1. Remove oldest conversation messages (keep at least last 3)
+    2. If still over: log a warning (system message is untouched)
+
+    Returns the (possibly trimmed) message list.
+    """
+    settings = get_settings()
+    max_tokens = settings.context_max_tokens
+
+    total = sum(_estimate_tokens(m.get("content", "")) for m in messages)
+    if total <= max_tokens:
+        return messages
+
+    original_total = total
+    original_count = len(messages)
+
+    # Separate system message from conversation
+    system_msgs = [m for m in messages if m["role"] == "system"]
+    conv_msgs = [m for m in messages if m["role"] != "system"]
+
+    # Trim oldest conversation messages (keep at least last 3)
+    min_keep = 3
+    while len(conv_msgs) > min_keep:
+        total = sum(_estimate_tokens(m.get("content", "")) for m in system_msgs) + sum(
+            _estimate_tokens(m.get("content", "")) for m in conv_msgs
+        )
+        if total <= max_tokens:
+            break
+        conv_msgs.pop(0)
+
+    trimmed_count = original_count - len(system_msgs) - len(conv_msgs)
+
+    if trimmed_count > 0:
+        # Inject context note into the system message
+        if system_msgs:
+            system_msgs[0]["content"] += (
+                "\n\n<context-note>"
+                f"Older messages trimmed to fit context window "
+                f"({trimmed_count} messages removed)."
+                "</context-note>"
+            )
+
+        final_total = sum(_estimate_tokens(m.get("content", "")) for m in system_msgs + conv_msgs)
+        logger.warning(
+            "context_truncated",
+            tokens_before=original_total,
+            tokens_after=final_total,
+            messages_trimmed=trimmed_count,
+            max_tokens=max_tokens,
+        )
+
+    return system_msgs + conv_msgs
