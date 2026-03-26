@@ -24,6 +24,10 @@ from app.schemas.core_memory import (
     DeleteCoreMemoryResponse,
     UpsertCoreMemoryRequest,
 )
+from app.schemas.memory_block import (
+    MemoryBlockListResponse,
+    MemoryBlockResponse,
+)
 from app.schemas.message import (
     CreateMessageRequest,
     CreateMessageResponse,
@@ -75,6 +79,8 @@ __all__ = [
     "ErrorResponse",
     "HealthResponse",
     "LLMHealthResponse",
+    "MemoryBlockListResponse",
+    "MemoryBlockResponse",
     "MessageResponse",
     "RegenerateKeyResponse",
     "RunCancelResponse",
