@@ -12,6 +12,7 @@ from app.db.models.base import Base
 
 if TYPE_CHECKING:
     from app.db.models.core_memory import UserCoreMemory
+    from app.db.models.memory_block import MemoryBlock
     from app.db.models.thread import Thread
 
 
@@ -74,6 +75,12 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
         order_by="UserCoreMemory.key",
+    )
+    memory_blocks: Mapped[list["MemoryBlock"]] = relationship(
+        "MemoryBlock",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        order_by="MemoryBlock.label",
     )
 
     __table_args__ = (
