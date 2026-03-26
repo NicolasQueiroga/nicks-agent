@@ -24,8 +24,8 @@ async def execute_tool(
     """Execute a registered tool by name.
 
     Routes to the appropriate handler based on ``tool_type``:
-    - ``memory``    → core memory save/remove
-    - ``retrieval`` → recall memory search (pgvector)
+    - ``memory``    → block operations (append/replace/remove)
+    - ``retrieval`` → recall memory search (hybrid pgvector + FTS)
     - ``archival``  → archival memory insert
 
     Args:
@@ -97,65 +97,66 @@ async def _exec_memory_tool(
     user_id: str,
     db: AsyncSession,
 ) -> dict[str, Any]:
-    """Dispatch core memory tools to the existing memory service."""
-    from app.services.memory.core import (
-        CoreMemoryLimitError,
-        delete_core_memory,
-        upsert_core_memory,
+    """Dispatch block-based memory tools to the block service."""
+    from app.services.memory.blocks import (
+        BlockCharLimitError,
+        BlockNotFoundError,
+        BlockReadOnlyError,
+        BlockTextNotFoundError,
+        append_to_block,
+        remove_from_block,
+        replace_in_block,
     )
 
-    if tool_name == "core_memory_save":
-        return await _exec_save(user_id, args, db, upsert_core_memory, CoreMemoryLimitError)
+    if tool_name == "core_memory_append":
+        label = args.get("label", "")
+        content = args.get("content", "")
+        if not label or not content:
+            return {"status": "error", "message": "Both 'label' and 'content' are required."}
+        try:
+            return await append_to_block(user_id, label, content, db)
+        except (BlockNotFoundError, BlockReadOnlyError, BlockCharLimitError) as e:
+            return {"status": "error", "message": str(e)}
+        except Exception:
+            logger.exception("tool_core_memory_append_failed", user_id=user_id, label=label)
+            await db.rollback()
+            return {"status": "error", "message": f"Failed to append to block '{label}'."}
+
+    if tool_name == "core_memory_replace":
+        label = args.get("label", "")
+        old_text = args.get("old_text", "")
+        new_text = args.get("new_text", "")
+        if not label or not old_text:
+            return {"status": "error", "message": "'label' and 'old_text' are required."}
+        try:
+            return await replace_in_block(user_id, label, old_text, new_text, db)
+        except (
+            BlockNotFoundError,
+            BlockReadOnlyError,
+            BlockCharLimitError,
+            BlockTextNotFoundError,
+        ) as e:
+            return {"status": "error", "message": str(e)}
+        except Exception:
+            logger.exception("tool_core_memory_replace_failed", user_id=user_id, label=label)
+            await db.rollback()
+            return {"status": "error", "message": f"Failed to replace in block '{label}'."}
+
     if tool_name == "core_memory_remove":
-        return await _exec_remove(user_id, args, db, delete_core_memory)
+        label = args.get("label", "")
+        content = args.get("content", "")
+        if not label or not content:
+            return {"status": "error", "message": "Both 'label' and 'content' are required."}
+        try:
+            return await remove_from_block(user_id, label, content, db)
+        except (BlockNotFoundError, BlockReadOnlyError, BlockTextNotFoundError) as e:
+            return {"status": "error", "message": str(e)}
+        except Exception:
+            logger.exception("tool_core_memory_remove_failed", user_id=user_id, label=label)
+            await db.rollback()
+            return {"status": "error", "message": f"Failed to remove from block '{label}'."}
 
     return {"status": "error", "message": f"Unknown memory tool: {tool_name}"}
-
-
-async def _exec_save(
-    user_id: str,
-    args: dict[str, Any],
-    db: AsyncSession,
-    upsert_fn: Any,
-    limit_error: type[Exception],
-) -> dict[str, Any]:
-    key = args.get("key", "")
-    value = args.get("value", "")
-    if not key or not value:
-        return {"status": "error", "message": "Both 'key' and 'value' are required."}
-
-    try:
-        entry = await upsert_fn(user_id, key, value, db)
-        logger.info("tool_core_memory_save", user_id=user_id, key=key)
-        return {"status": "ok", "message": f"Saved core memory: {key} = {entry.value}"}
-    except limit_error as e:
-        return {"status": "error", "message": str(e)}
-    except Exception:
-        logger.exception("tool_core_memory_save_failed", user_id=user_id, key=key)
-        await db.rollback()
-        return {"status": "error", "message": f"Failed to save core memory entry '{key}'."}
-
-
-async def _exec_remove(
-    user_id: str,
-    args: dict[str, Any],
-    db: AsyncSession,
-    delete_fn: Any,
-) -> dict[str, Any]:
-    key = args.get("key", "")
-    if not key:
-        return {"status": "error", "message": "'key' is required."}
-
-    try:
-        deleted = await delete_fn(user_id, key, db)
-        if deleted:
-            logger.info("tool_core_memory_remove", user_id=user_id, key=key)
-            return {"status": "ok", "message": f"Removed core memory entry: {key}"}
-        return {"status": "not_found", "message": f"No core memory entry with key '{key}' found."}
-    except Exception:
-        logger.exception("tool_core_memory_remove_failed", user_id=user_id, key=key)
-        await db.rollback()
-        return {"status": "error", "message": f"Failed to remove core memory entry '{key}'."}
 
 
 # ---------------------------------------------------------------------------

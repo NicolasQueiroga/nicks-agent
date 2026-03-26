@@ -101,6 +101,24 @@ class Settings(BaseSettings):
     memory_recall_k: int = Field(default=5)  # Top-k memories to retrieve per query
     memory_recall_threshold: float = Field(default=0.5)  # Max cosine distance (lower = stricter)
 
+    # Hybrid search (Phase 7.2)
+    memory_fts_language: str = Field(default="portuguese")  # Postgres FTS dictionary
+    memory_recall_hybrid_enabled: bool = Field(default=True)  # Enable FTS + RRF merge
+    memory_recall_candidate_multiplier: int = Field(
+        default=3
+    )  # Over-fetch multiplier for post-processing
+    memory_recall_temporal_decay_enabled: bool = Field(
+        default=True
+    )  # Enable time-based score decay
+    memory_recall_temporal_half_life_days: int = Field(default=90)  # Days until score halves
+    memory_recall_mmr_enabled: bool = Field(default=True)  # Enable MMR diversity re-ranking
+    memory_recall_mmr_lambda: float = Field(
+        default=0.7
+    )  # 1.0 = pure relevance, 0.0 = pure diversity
+
+    # Context budget (Phase 7.2 — prevent overflow)
+    context_max_tokens: int = Field(default=0)  # 0 = unlimited (no trimming)
+
     # Agent loop (Phase 7 preview — memory tools)
     agent_max_iterations: int = Field(default=10)  # Max tool-call iterations per run
 

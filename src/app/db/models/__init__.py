@@ -7,6 +7,7 @@ Usage:
 from app.db.models.base import Base
 from app.db.models.core_memory import UserCoreMemory
 from app.db.models.memory import MemoryItem
+from app.db.models.memory_block import MemoryBlock
 from app.db.models.message import Message
 from app.db.models.run import Run, RunEvent
 from app.db.models.thread import Thread
@@ -15,6 +16,7 @@ from app.db.models.user import User
 
 __all__ = [
     "Base",
+    "MemoryBlock",
     "MemoryItem",
     "Message",
     "Run",

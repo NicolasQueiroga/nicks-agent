@@ -7,7 +7,8 @@ import pytest
 from app.core.json import json_dumps
 
 TOOL_TYPE_MAP = {
-    "core_memory_save": "memory",
+    "core_memory_append": "memory",
+    "core_memory_replace": "memory",
     "core_memory_remove": "memory",
     "recall_memory_search": "retrieval",
     "archival_memory_insert": "archival",
@@ -29,49 +30,73 @@ async def test_invalid_json_returns_error(mock_db):
     """Invalid JSON arguments return a parse error."""
     from app.services.tools.executor import execute_tool
 
-    result = await execute_tool("core_memory_save", "not-json{{{", "user-1", mock_db, TOOL_TYPE_MAP)
+    result = await execute_tool(
+        "core_memory_append", "not-json{{{", "user-1", mock_db, TOOL_TYPE_MAP
+    )
     assert result["status"] == "error"
     assert "Invalid JSON" in result["message"]
 
 
 @pytest.mark.asyncio
-async def test_memory_save_dispatches(mock_db):
-    """core_memory_save routes to the memory handler and calls upsert."""
+async def test_memory_append_dispatches(mock_db):
+    """core_memory_append routes to block service append."""
     from app.services.tools.executor import execute_tool
 
-    mock_entry = MagicMock()
-    mock_entry.value = "Nicolas"
-
     with patch(
-        "app.services.memory.core.upsert_core_memory",
+        "app.services.memory.blocks.append_to_block",
         new_callable=AsyncMock,
-        return_value=mock_entry,
+        return_value={
+            "status": "ok",
+            "message": "Appended to 'human' block. New length: 50 chars.",
+        },
     ):
         result = await execute_tool(
-            "core_memory_save",
-            json_dumps({"key": "name", "value": "Nicolas"}),
+            "core_memory_append",
+            json_dumps({"label": "human", "content": "Name: Nicolas"}),
             "user-1",
             mock_db,
             TOOL_TYPE_MAP,
         )
 
     assert result["status"] == "ok"
-    assert "Nicolas" in result["message"]
+    assert "Appended" in result["message"]
+
+
+@pytest.mark.asyncio
+async def test_memory_replace_dispatches(mock_db):
+    """core_memory_replace routes to block service replace."""
+    from app.services.tools.executor import execute_tool
+
+    with patch(
+        "app.services.memory.blocks.replace_in_block",
+        new_callable=AsyncMock,
+        return_value={"status": "ok", "message": "Replaced text in 'human' block."},
+    ):
+        result = await execute_tool(
+            "core_memory_replace",
+            json_dumps({"label": "human", "old_text": "Name: Nick", "new_text": "Name: Nicolas"}),
+            "user-1",
+            mock_db,
+            TOOL_TYPE_MAP,
+        )
+
+    assert result["status"] == "ok"
+    assert "Replaced" in result["message"]
 
 
 @pytest.mark.asyncio
 async def test_memory_remove_dispatches(mock_db):
-    """core_memory_remove routes to the memory handler and calls delete."""
+    """core_memory_remove routes to block service remove."""
     from app.services.tools.executor import execute_tool
 
     with patch(
-        "app.services.memory.core.delete_core_memory",
+        "app.services.memory.blocks.remove_from_block",
         new_callable=AsyncMock,
-        return_value=True,
+        return_value={"status": "ok", "message": "Removed text from 'human' block."},
     ):
         result = await execute_tool(
             "core_memory_remove",
-            json_dumps({"key": "name"}),
+            json_dumps({"label": "human", "content": "Old fact"}),
             "user-1",
             mock_db,
             TOOL_TYPE_MAP,
@@ -82,13 +107,13 @@ async def test_memory_remove_dispatches(mock_db):
 
 
 @pytest.mark.asyncio
-async def test_memory_save_missing_key(mock_db):
-    """core_memory_save with missing key returns error."""
+async def test_memory_append_missing_label(mock_db):
+    """core_memory_append with missing label returns error."""
     from app.services.tools.executor import execute_tool
 
     result = await execute_tool(
-        "core_memory_save",
-        json_dumps({"value": "Nicolas"}),
+        "core_memory_append",
+        json_dumps({"content": "Nicolas"}),
         "user-1",
         mock_db,
         TOOL_TYPE_MAP,

@@ -6,6 +6,7 @@
         ci fix test test-v test-cov \
         worker worker-dev beat flower \
         web web-build web-preview \
+        seed-test \
         clean nuke \
         _ensure-env _ensure-deps
 
@@ -154,6 +155,11 @@ web-build: ## Build web dashboard for production
 
 web-preview: ## Preview production build
 	@cd web && npm run preview
+
+##@ Testing
+
+seed-test: ## Seed test memories (30 items with varied ages) for E2E testing
+	@uv run python scripts/seed_test_memories.py
 
 ##@ Cleanup
 clean: ## Remove python cache files
