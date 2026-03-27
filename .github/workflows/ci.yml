@@ -1,8 +1,6 @@
 name: API CI
 
 on:
-  push:
-    branches: [main, release-please--branches--main]
   pull_request:
     branches: [main]
   workflow_call:
