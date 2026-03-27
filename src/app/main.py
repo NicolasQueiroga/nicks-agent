@@ -55,9 +55,11 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         # Seed system tools
         from app.db.session import get_db_context
         from app.services.tools.seed import seed_system_tools
+        from app.services.tools.skills import seed_system_skills
 
         async with get_db_context() as seed_db:
             await seed_system_tools(seed_db)
+            await seed_system_skills(seed_db)
 
         # Initialize LLM provider
         initialize_provider()

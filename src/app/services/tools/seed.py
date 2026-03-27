@@ -148,6 +148,26 @@ SYSTEM_TOOLS: list[dict[str, Any]] = [
         },
         "tool_type": "archival",
     },
+    {
+        "name": "read_skill",
+        "display_name": "Ler Habilidade",
+        "description": (
+            "Carregar as instruções completas de uma habilidade. "
+            "Use quando identificar uma habilidade relevante no catálogo "
+            "<available_skills>. Retorna o prompt completo da habilidade."
+        ),
+        "parameters_schema": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Nome da habilidade (ex: 'resumo').",
+                },
+            },
+            "required": ["name"],
+        },
+        "tool_type": "skill",
+    },
 ]
 
 

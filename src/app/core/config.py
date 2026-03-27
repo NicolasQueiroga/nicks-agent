@@ -118,6 +118,7 @@ class Settings(BaseSettings):
 
     # Context budget (Phase 7.2 — prevent overflow)
     context_max_tokens: int = Field(default=0)  # 0 = unlimited (no trimming)
+    skill_catalog_max_chars: int = Field(default=50000)  # char budget for skill catalog in prompt
 
     # Agent loop (Phase 7 preview — memory tools)
     agent_max_iterations: int = Field(default=10)  # Max tool-call iterations per run

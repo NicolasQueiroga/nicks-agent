@@ -53,6 +53,8 @@ async def execute_tool(
         return await _exec_recall_search(args, user_id, db)
     if tool_type == "archival":
         return await _exec_archival_insert(args, user_id, db)
+    if tool_type == "skill":
+        return await _exec_read_skill(args, db)
 
     return {"status": "error", "message": f"Unsupported tool type: {tool_type}"}
 
@@ -246,6 +248,42 @@ async def _exec_archival_insert(
         logger.exception("tool_archival_insert_failed", user_id=user_id)
         await db.rollback()
         return {"status": "error", "message": "Failed to store in archival memory."}
+
+
+# ---------------------------------------------------------------------------
+# Handler: skill (read_skill)
+# ---------------------------------------------------------------------------
+
+
+async def _exec_read_skill(
+    args: dict[str, Any],
+    db: AsyncSession,
+) -> dict[str, Any]:
+    """Load the full markdown prompt of a skill."""
+    from app.services.tools.skills import get_skill_prompt
+
+    name = args.get("name", "")
+    if not name:
+        return {"status": "error", "message": "'name' is required."}
+
+    try:
+        prompt = await get_skill_prompt(name, db)
+    except Exception:
+        logger.exception("tool_read_skill_failed", name=name)
+        return {"status": "error", "message": f"Failed to load skill '{name}'."}
+
+    if prompt is None:
+        return {
+            "status": "error",
+            "message": f"Skill '{name}' not found or inactive.",
+        }
+
+    logger.info("tool_read_skill", name=name, prompt_length=len(prompt))
+    return {
+        "status": "ok",
+        "message": f"Skill '{name}' loaded. Follow the instructions below.",
+        "prompt": prompt,
+    }
 
 
 async def _embed_archival_item_async(item_id: str, user_id: str) -> None:

@@ -28,6 +28,7 @@ from app.core.logging import get_logger
 from app.services.memory.blocks import format_blocks_for_prompt, get_memory_blocks
 from app.services.memory.retrieval import recall_memories
 from app.services.redis.memory import get_or_load_messages
+from app.services.tools.skills import format_skill_catalog, get_skill_catalog
 
 logger = get_logger(__name__)
 
@@ -115,23 +116,30 @@ async def pack_context(
     if user_id:
         system_parts: list[str] = [_SYSTEM_PROMPT]
 
-        # Fetch memory blocks, recalled memories, and history in parallel
-        # (major latency win: recall does embedding + pgvector, ~50-150ms saved).
+        # Fetch memory blocks, skill catalog, recalled memories, and history
+        # in parallel (major latency win: recall does embedding + pgvector).
         blocks_task = get_memory_blocks(user_id, db)
+        skills_task = get_skill_catalog(db)
         recall_task = recall_memories(user_id, query, db) if query else None
         history_task = get_or_load_messages(thread_id, db)
 
         if recall_task is not None:
-            blocks, memories, messages = await asyncio.gather(
-                blocks_task, recall_task, history_task
+            blocks, skill_catalog, memories, messages = await asyncio.gather(
+                blocks_task, skills_task, recall_task, history_task
             )
         else:
-            blocks, messages = await asyncio.gather(blocks_task, history_task)
+            blocks, skill_catalog, messages = await asyncio.gather(
+                blocks_task, skills_task, history_task
+            )
             memories = []
 
         blocks_prompt = format_blocks_for_prompt(blocks)
         if blocks_prompt:
             system_parts.append(blocks_prompt)
+
+        skills_prompt = format_skill_catalog(skill_catalog)
+        if skills_prompt:
+            system_parts.append(skills_prompt)
 
         recalled_prompt = format_recalled_memories(memories)
         if recalled_prompt:
