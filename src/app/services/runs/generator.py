@@ -45,47 +45,69 @@ def _make_iteration_label(
     """Generate a short, action-oriented label for one agentic loop iteration.
 
     ``tool_calls`` is a list of ``(name, arguments_json)`` tuples.
-    Returns e.g. ``"Updating user name, favorite color"`` or ``"Thinking"``.
+    Returns e.g. ``"Updating human, persona"`` or ``"Thinking"``.
     """
     if not tool_calls:
         return "Thinking"
 
-    # Group keys by action verb
-    save_keys: list[str] = []
-    remove_keys: list[str] = []
-    other_tools: list[str] = []
+    append_labels: list[str] = []
+    replace_labels: list[str] = []
+    remove_labels: list[str] = []
+    other_parts: list[str] = []
 
     for name, args_json in tool_calls:
-        key = _parse_key_from_args(args_json)
-        if name == "core_memory_save":
-            if key and key not in save_keys:
-                save_keys.append(key)
+        label = _parse_label_from_args(args_json)
+
+        if name == "core_memory_append":
+            if label and label not in append_labels:
+                append_labels.append(label)
+        elif name == "core_memory_replace":
+            if label and label not in replace_labels:
+                replace_labels.append(label)
         elif name == "core_memory_remove":
-            if key and key not in remove_keys:
-                remove_keys.append(key)
-        elif name not in other_tools:
-            other_tools.append(name)
+            if label and label not in remove_labels:
+                remove_labels.append(label)
+        elif name == "recall_memory_search":
+            if "Searching memory" not in other_parts:
+                other_parts.append("Searching memory")
+        elif name == "archival_memory_insert":
+            if "Archiving" not in other_parts:
+                other_parts.append("Archiving")
+        elif name == "read_skill":
+            skill_name = _parse_name_from_args(args_json)
+            part = f"Loading skill '{skill_name}'" if skill_name else "Loading skill"
+            other_parts.append(part)
+        else:
+            part = f"Using {name}"
+            if part not in other_parts:
+                other_parts.append(part)
 
     parts: list[str] = []
-    if save_keys:
-        parts.append(f"Updating {', '.join(save_keys)}")
-    if remove_keys:
-        parts.append(f"Removing {', '.join(remove_keys)}")
-    for tool in other_tools:
-        parts.append(f"Using {tool}")
+    if append_labels:
+        parts.append(f"Saving {', '.join(append_labels)}")
+    if replace_labels:
+        parts.append(f"Updating {', '.join(replace_labels)}")
+    if remove_labels:
+        parts.append(f"Removing {', '.join(remove_labels)}")
+    parts.extend(other_parts)
 
     return "; ".join(parts) if parts else "Thinking"
 
 
-def _parse_key_from_args(args_json: str) -> str:
-    """Extract the ``key`` field from a tool call's JSON arguments.
-
-    Returns a human-friendly version (underscores → spaces) or empty string.
-    """
+def _parse_label_from_args(args_json: str) -> str:
+    """Extract the ``label`` field from a tool call's JSON arguments."""
     try:
         args = json.loads(args_json)
-        raw_key = args.get("key", "")
-        return raw_key.replace("_", " ") if raw_key else ""
+        return args.get("label", "")
+    except (json.JSONDecodeError, AttributeError):
+        return ""
+
+
+def _parse_name_from_args(args_json: str) -> str:
+    """Extract the ``name`` field from a tool call's JSON arguments."""
+    try:
+        args = json.loads(args_json)
+        return args.get("name", "")
     except (json.JSONDecodeError, AttributeError):
         return ""
 

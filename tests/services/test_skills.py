@@ -203,6 +203,7 @@ class TestExecReadSkill:
     @pytest.mark.asyncio
     async def test_returns_prompt(self, mock_db, monkeypatch):
         """read_skill returns the full prompt when skill exists."""
+        from app.services.tools import registry as registry_mod
         from app.services.tools import skills as skills_mod
         from app.services.tools.executor import _exec_read_skill
 
@@ -210,6 +211,16 @@ class TestExecReadSkill:
             skills_mod,
             "get_skill_prompt",
             AsyncMock(return_value="# Resumo\nInstruções."),
+        )
+        monkeypatch.setattr(
+            skills_mod,
+            "get_skill_tools_required",
+            AsyncMock(return_value=[]),
+        )
+        monkeypatch.setattr(
+            registry_mod,
+            "get_tool_type_map",
+            AsyncMock(return_value={}),
         )
 
         result = await _exec_read_skill({"name": "resumo"}, mock_db)
@@ -227,6 +238,11 @@ class TestExecReadSkill:
             skills_mod,
             "get_skill_prompt",
             AsyncMock(return_value=None),
+        )
+        monkeypatch.setattr(
+            skills_mod,
+            "get_skill_tools_required",
+            AsyncMock(return_value=[]),
         )
 
         result = await _exec_read_skill({"name": "nonexistent"}, mock_db)
@@ -271,3 +287,69 @@ async def test_invalidate_skill_cache_without_name(mock_redis, monkeypatch):
 
     await skills.invalidate_skill_cache()
     mock_redis.delete.assert_awaited_once_with("cache:skills:catalog")
+
+
+# ---------------------------------------------------------------------------
+# Seed
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_seed_system_skills_upserts_all(mock_db):
+    """seed_system_skills upserts every entry in SYSTEM_SKILLS."""
+    from app.services.tools.skills import SYSTEM_SKILLS, seed_system_skills
+
+    mock_db.execute = AsyncMock()
+    mock_db.commit = AsyncMock()
+
+    count = await seed_system_skills(mock_db)
+
+    assert count == len(SYSTEM_SKILLS)
+    assert mock_db.execute.await_count == len(SYSTEM_SKILLS)
+    mock_db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_seed_system_skills_idempotent(mock_db):
+    """Calling seed_system_skills twice should not raise errors (upsert logic)."""
+    from app.services.tools.skills import seed_system_skills
+
+    mock_db.execute = AsyncMock()
+    mock_db.commit = AsyncMock()
+
+    await seed_system_skills(mock_db)
+    await seed_system_skills(mock_db)
+
+    # Should complete without exceptions — idempotent ON CONFLICT DO UPDATE
+    assert mock_db.commit.await_count == 2
+
+
+# ---------------------------------------------------------------------------
+# get_skill_tools_required
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_get_skill_tools_required_returns_list(mock_db):
+    """get_skill_tools_required returns the tools_required list from DB."""
+    from app.services.tools.skills import get_skill_tools_required
+
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = ["recall_memory_search", "archival_memory_insert"]
+    mock_db.execute = AsyncMock(return_value=mock_result)
+
+    result = await get_skill_tools_required("resumo", mock_db)
+    assert result == ["recall_memory_search", "archival_memory_insert"]
+
+
+@pytest.mark.asyncio
+async def test_get_skill_tools_required_returns_empty_for_missing(mock_db):
+    """get_skill_tools_required returns [] when skill doesn't exist."""
+    from app.services.tools.skills import get_skill_tools_required
+
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = None
+    mock_db.execute = AsyncMock(return_value=mock_result)
+
+    result = await get_skill_tools_required("nonexistent", mock_db)
+    assert result == []

@@ -169,6 +169,17 @@ async def get_skill_prompt(name: str, db: AsyncSession) -> str | None:
     return prompt
 
 
+async def get_skill_tools_required(name: str, db: AsyncSession) -> list[str]:
+    """Return the ``tools_required`` list for a skill.
+
+    Returns an empty list if the skill doesn't exist or is inactive.
+    """
+    result = await db.execute(
+        select(Skill.tools_required).where(Skill.name == name, Skill.is_active.is_(True))
+    )
+    return result.scalar_one_or_none() or []
+
+
 # ---------------------------------------------------------------------------
 # Cache invalidation
 # ---------------------------------------------------------------------------

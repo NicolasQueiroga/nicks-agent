@@ -419,16 +419,16 @@ This is the prerequisite for running at any meaningful scale.**
 
 **The OpenClaw superpower. Without this, every capability is baked into the system prompt.**
 
-* [ ] `skills` table: name, description, prompt (markdown), tools_required, category
-* [ ] Skills are NOT always in context — agent loads them on demand (like OpenClaw's SKILL.md)
-* [ ] Skill prompt injected into context only when the agent decides it's relevant
-* [ ] Skill CRUD endpoints: `GET/POST/PUT/DELETE /v1/skills`
-* [ ] Built-in skills: web_search, code_review, file_management, scheduling
-* [ ] Skill composition: a skill can require other skills/tools as dependencies
+* [x] `skills` table: name, description, prompt (markdown), tools_required, category
+* [x] Skills are NOT always in context — agent loads them on demand (like OpenClaw's SKILL.md)
+* [x] Skill prompt injected into context only when the agent decides it's relevant
+* [x] Skill CRUD endpoints: `GET/POST/PUT/DELETE /v1/admin/skills`
+* [x] Skill composition: a skill can require other skills/tools as dependencies (`tools_required` field + runtime validation warning in `read_skill`)
+* [ ] Built-in skills beyond memory: `web_search`, `code_review`, `file_management`, `scheduling` *(depends on Phase 8 sandbox executor)*
 
-> **Scale concern:** At 50+ skills, the skill *descriptions* alone could consume significant
-> context. Consider a two-stage approach: (1) agent sees skill names + one-line descriptions,
-> (2) on selection, full skill prompt is injected. This keeps the base prompt lean.
+> **Scale concern resolved:** Two-stage approach implemented — agent sees `<available_skills>` catalog
+> (names + one-line descriptions, char-budgeted) in system prompt; calls `read_skill(name)` to load
+> full markdown instructions on demand. Redis-cached: catalog 60s TTL, prompts 5min TTL.
 
 ### 7.4 Safety policy
 

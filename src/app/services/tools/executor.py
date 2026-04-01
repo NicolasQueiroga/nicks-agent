@@ -4,6 +4,7 @@ This replaces the old ``execute_memory_tool`` as the single dispatch point
 for all agent tool calls.  Each ``tool_type`` has its own handler function.
 """
 
+import asyncio
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +28,7 @@ async def execute_tool(
     - ``memory``    → block operations (append/replace/remove)
     - ``retrieval`` → recall memory search (hybrid pgvector + FTS)
     - ``archival``  → archival memory insert
+    - ``skill``     → on-demand skill loading (read_skill)
 
     Args:
         tool_name: Function name from the LLM tool call.
@@ -259,15 +261,24 @@ async def _exec_read_skill(
     args: dict[str, Any],
     db: AsyncSession,
 ) -> dict[str, Any]:
-    """Load the full markdown prompt of a skill."""
-    from app.services.tools.skills import get_skill_prompt
+    """Load the full markdown prompt of a skill.
+
+    Also checks ``tools_required`` against the active tool registry.
+    Missing tools are reported as a warning in the response so the agent
+    knows which tools are unavailable before following the skill instructions.
+    """
+    from app.services.tools.registry import get_tool_type_map
+    from app.services.tools.skills import get_skill_prompt, get_skill_tools_required
 
     name = args.get("name", "")
     if not name:
         return {"status": "error", "message": "'name' is required."}
 
     try:
-        prompt = await get_skill_prompt(name, db)
+        prompt, tools_required = await asyncio.gather(
+            get_skill_prompt(name, db),
+            get_skill_tools_required(name, db),
+        )
     except Exception:
         logger.exception("tool_read_skill_failed", name=name)
         return {"status": "error", "message": f"Failed to load skill '{name}'."}
@@ -278,12 +289,36 @@ async def _exec_read_skill(
             "message": f"Skill '{name}' not found or inactive.",
         }
 
-    logger.info("tool_read_skill", name=name, prompt_length=len(prompt))
-    return {
+    # Check if all required tools are active in the registry.
+    # Graceful degradation: warn rather than block — the skill prompt may
+    # still be partially useful, and the agent can decide how to proceed.
+    missing_tools: list[str] = []
+    if tools_required:
+        try:
+            active_tool_map = await get_tool_type_map(db)
+            missing_tools = [t for t in tools_required if t not in active_tool_map]
+        except Exception:
+            logger.warning("tool_read_skill_registry_check_failed", name=name)
+
+    logger.info(
+        "tool_read_skill",
+        name=name,
+        prompt_length=len(prompt),
+        missing_tools=missing_tools,
+    )
+
+    result: dict[str, Any] = {
         "status": "ok",
         "message": f"Skill '{name}' loaded. Follow the instructions below.",
         "prompt": prompt,
     }
+    if missing_tools:
+        result["warning"] = (
+            f"The following required tools are not available: "
+            f"{', '.join(missing_tools)}. Proceed with caution."
+        )
+
+    return result
 
 
 async def _embed_archival_item_async(item_id: str, user_id: str) -> None:
