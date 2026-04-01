@@ -41,6 +41,11 @@ from app.schemas.run import (
     RunRetryResponse,
     RunStatsResponse,
 )
+from app.schemas.skill import (
+    CreateSkillRequest,
+    SkillResponse,
+    UpdateSkillRequest,
+)
 from app.schemas.thread import (
     CreateThreadRequest,
     ThreadResponse,
@@ -89,6 +94,9 @@ __all__ = [
     "RunResponse",
     "RunRetryResponse",
     "RunStatsResponse",
+    "SkillResponse",
+    "CreateSkillRequest",
+    "UpdateSkillRequest",
     "SSEEvent",
     "ThreadResponse",
     "ToolResponse",

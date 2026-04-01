@@ -12,6 +12,7 @@ TOOL_TYPE_MAP = {
     "core_memory_remove": "memory",
     "recall_memory_search": "retrieval",
     "archival_memory_insert": "archival",
+    "read_skill": "skill",
 }
 
 
@@ -248,3 +249,121 @@ async def test_unsupported_tool_type(mock_db):
     result = await execute_tool("custom_tool", json_dumps({"x": 1}), "user-1", mock_db, custom_map)
     assert result["status"] == "error"
     assert "Unsupported tool type" in result["message"]
+
+
+# ---------------------------------------------------------------------------
+# read_skill with tools_required validation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_read_skill_all_tools_available(mock_db, monkeypatch):
+    """read_skill returns prompt without warning when all required tools are active."""
+    from app.services.tools import registry as registry_mod
+    from app.services.tools import skills as skills_mod
+    from app.services.tools.executor import execute_tool
+
+    monkeypatch.setattr(
+        skills_mod,
+        "get_skill_prompt",
+        AsyncMock(return_value="# Resumo\n\nInstruções."),
+    )
+    monkeypatch.setattr(
+        skills_mod,
+        "get_skill_tools_required",
+        AsyncMock(return_value=["recall_memory_search", "archival_memory_insert"]),
+    )
+    monkeypatch.setattr(
+        registry_mod,
+        "get_tool_type_map",
+        AsyncMock(
+            return_value={
+                "recall_memory_search": "retrieval",
+                "archival_memory_insert": "archival",
+            }
+        ),
+    )
+
+    result = await execute_tool(
+        "read_skill",
+        json_dumps({"name": "resumo"}),
+        "user-1",
+        mock_db,
+        TOOL_TYPE_MAP,
+    )
+
+    assert result["status"] == "ok"
+    assert "prompt" in result
+    assert "warning" not in result
+
+
+@pytest.mark.asyncio
+async def test_read_skill_missing_required_tool(mock_db, monkeypatch):
+    """read_skill returns warning when a required tool is not in the active registry."""
+    from app.services.tools import registry as registry_mod
+    from app.services.tools import skills as skills_mod
+    from app.services.tools.executor import execute_tool
+
+    monkeypatch.setattr(
+        skills_mod,
+        "get_skill_prompt",
+        AsyncMock(return_value="# Resumo\n\nInstruções."),
+    )
+    monkeypatch.setattr(
+        skills_mod,
+        "get_skill_tools_required",
+        AsyncMock(return_value=["recall_memory_search", "web_search"]),
+    )
+    monkeypatch.setattr(
+        registry_mod,
+        "get_tool_type_map",
+        AsyncMock(return_value={"recall_memory_search": "retrieval"}),  # web_search missing
+    )
+
+    result = await execute_tool(
+        "read_skill",
+        json_dumps({"name": "resumo"}),
+        "user-1",
+        mock_db,
+        TOOL_TYPE_MAP,
+    )
+
+    assert result["status"] == "ok"
+    assert "prompt" in result
+    assert "warning" in result
+    assert "web_search" in result["warning"]
+
+
+@pytest.mark.asyncio
+async def test_read_skill_no_required_tools(mock_db, monkeypatch):
+    """read_skill with empty tools_required returns prompt without warning."""
+    from app.services.tools import registry as registry_mod
+    from app.services.tools import skills as skills_mod
+    from app.services.tools.executor import execute_tool
+
+    monkeypatch.setattr(
+        skills_mod,
+        "get_skill_prompt",
+        AsyncMock(return_value="# Simple Skill\n\nNo tools needed."),
+    )
+    monkeypatch.setattr(
+        skills_mod,
+        "get_skill_tools_required",
+        AsyncMock(return_value=[]),
+    )
+    monkeypatch.setattr(
+        registry_mod,
+        "get_tool_type_map",
+        AsyncMock(return_value={}),
+    )
+
+    result = await execute_tool(
+        "read_skill",
+        json_dumps({"name": "simple"}),
+        "user-1",
+        mock_db,
+        TOOL_TYPE_MAP,
+    )
+
+    assert result["status"] == "ok"
+    assert "warning" not in result

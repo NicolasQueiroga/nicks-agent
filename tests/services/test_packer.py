@@ -90,7 +90,9 @@ class TestPackContext:
         mock_get_blocks = AsyncMock(return_value=[])
         mock_recall = AsyncMock(return_value=[])
         mock_get_or_load = AsyncMock(return_value=[{"role": "user", "content": "hello"}])
+        mock_skill_catalog = AsyncMock(return_value=[])
         monkeypatch.setattr(mod, "get_memory_blocks", mock_get_blocks)
+        monkeypatch.setattr(mod, "get_skill_catalog", mock_skill_catalog)
         monkeypatch.setattr(mod, "recall_memories", mock_recall)
         monkeypatch.setattr(mod, "get_or_load_messages", mock_get_or_load)
 
@@ -109,7 +111,9 @@ class TestPackContext:
         mock_get_blocks = AsyncMock(return_value=MOCK_BLOCKS)
         mock_recall = AsyncMock(return_value=[])
         mock_get_or_load = AsyncMock(return_value=[])
+        mock_skill_catalog = AsyncMock(return_value=[])
         monkeypatch.setattr(mod, "get_memory_blocks", mock_get_blocks)
+        monkeypatch.setattr(mod, "get_skill_catalog", mock_skill_catalog)
         monkeypatch.setattr(mod, "recall_memories", mock_recall)
         monkeypatch.setattr(mod, "get_or_load_messages", mock_get_or_load)
 
@@ -138,7 +142,9 @@ class TestPackContext:
             ]
         )
         mock_get_or_load = AsyncMock(return_value=[])
+        mock_skill_catalog = AsyncMock(return_value=[])
         monkeypatch.setattr(mod, "get_memory_blocks", mock_get_blocks)
+        monkeypatch.setattr(mod, "get_skill_catalog", mock_skill_catalog)
         monkeypatch.setattr(mod, "recall_memories", mock_recall)
         monkeypatch.setattr(mod, "get_or_load_messages", mock_get_or_load)
 
@@ -171,7 +177,9 @@ class TestPackContext:
                 {"role": "user", "content": "tell me about python"},
             ]
         )
+        mock_skill_catalog = AsyncMock(return_value=[])
         monkeypatch.setattr(mod, "get_memory_blocks", mock_get_blocks)
+        monkeypatch.setattr(mod, "get_skill_catalog", mock_skill_catalog)
         monkeypatch.setattr(mod, "recall_memories", mock_recall)
         monkeypatch.setattr(mod, "get_or_load_messages", mock_get_or_load)
 
@@ -198,7 +206,9 @@ class TestPackContext:
         mock_get_blocks = AsyncMock(return_value=[])
         mock_recall = AsyncMock(return_value=[])
         mock_get_or_load = AsyncMock(return_value=[])
+        mock_skill_catalog = AsyncMock(return_value=[])
         monkeypatch.setattr(mod, "get_memory_blocks", mock_get_blocks)
+        monkeypatch.setattr(mod, "get_skill_catalog", mock_skill_catalog)
         monkeypatch.setattr(mod, "recall_memories", mock_recall)
         monkeypatch.setattr(mod, "get_or_load_messages", mock_get_or_load)
 
