@@ -25,7 +25,6 @@ jobs:
         id: release
         with:
           release-type: python
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
 
   # Every push to main → staging-ready image (ArgoCD-friendly tags)
   docker-edge:
