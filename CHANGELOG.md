@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.0](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.9.0...v0.10.0) (2026-04-11)
+
+
+### Features
+
+* **skills:** agent skills system with on-demand instruction loading ([#49](https://github.com/NicolasQueiroga/nicks-agent/issues/49)) ([26c37c5](https://github.com/NicolasQueiroga/nicks-agent/commit/26c37c5547104a9d36c36fdc9fb7d6f3a43ea670))
+* **skills:** agent skills system with on-demand instruction loading ([#51](https://github.com/NicolasQueiroga/nicks-agent/issues/51)) ([f983414](https://github.com/NicolasQueiroga/nicks-agent/commit/f9834149658036305d93c9be16d522e473ebebb0))
+
 ## [0.9.0](https://github.com/NicolasQueiroga/nicks-agent/compare/v0.8.0...v0.9.0) (2026-03-26)
 
 
