@@ -193,16 +193,19 @@ async def _exec_recall_search(
     if not memories:
         return {"status": "ok", "message": "No relevant memories found.", "results": []}
 
+    # Strip internal datetime objects not JSON-serializable by stdlib json
+    clean_memories = [{k: v for k, v in m.items() if not k.startswith("_")} for m in memories]
+
     logger.info(
         "tool_recall_search",
         user_id=user_id,
         query=query[:80],
-        result_count=len(memories),
+        result_count=len(clean_memories),
     )
     return {
         "status": "ok",
-        "message": f"Found {len(memories)} relevant memories.",
-        "results": memories,
+        "message": f"Found {len(clean_memories)} relevant memories.",
+        "results": clean_memories,
     }
 
 
