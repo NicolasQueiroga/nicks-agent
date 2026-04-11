@@ -2,7 +2,7 @@ name: Web CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, release-please--branches--main]
   workflow_call:
 
 concurrency:
