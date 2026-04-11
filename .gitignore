@@ -99,3 +99,6 @@ celerybeat-schedule-wal
 # Web dashboard
 web/node_modules/
 web/dist/
+
+# Knowledge graph output
+graphify-out/
