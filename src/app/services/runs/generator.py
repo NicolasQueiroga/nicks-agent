@@ -77,6 +77,13 @@ def _make_iteration_label(
             skill_name = _parse_name_from_args(args_json)
             part = f"Loading skill '{skill_name}'" if skill_name else "Loading skill"
             other_parts.append(part)
+        elif name == "spawn_task":
+            skill_name = _parse_name_from_args(args_json, key="skill_name")
+            part = f"Spawning task '{skill_name}'" if skill_name else "Spawning task"
+            other_parts.append(part)
+        elif name == "get_task_result":
+            if "Checking task result" not in other_parts:
+                other_parts.append("Checking task result")
         else:
             part = f"Using {name}"
             if part not in other_parts:
@@ -103,11 +110,11 @@ def _parse_label_from_args(args_json: str) -> str:
         return ""
 
 
-def _parse_name_from_args(args_json: str) -> str:
-    """Extract the ``name`` field from a tool call's JSON arguments."""
+def _parse_name_from_args(args_json: str, *, key: str = "name") -> str:
+    """Extract a named field from a tool call's JSON arguments."""
     try:
         args = json.loads(args_json)
-        return args.get("name", "")
+        return args.get(key, "")
     except (json.JSONDecodeError, AttributeError):
         return ""
 
@@ -407,7 +414,12 @@ async def run_generation(
                         tool_result: dict[str, Any]
                         if tc.name in tool_type_map and user_id:
                             tool_result = await execute_tool(
-                                tc.name, tc.arguments, user_id, db, tool_type_map
+                                tc.name,
+                                tc.arguments,
+                                user_id,
+                                db,
+                                tool_type_map,
+                                parent_run_id=run_id,
                             )
                         else:
                             tool_result = {

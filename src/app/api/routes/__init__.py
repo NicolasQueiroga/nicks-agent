@@ -10,6 +10,7 @@ from app.api.routes import (
     messages,
     runs,
     skills,
+    tasks,
     threads,
     tools,
     users,
@@ -28,4 +29,5 @@ router.include_router(messages.simple_router, prefix="/v1/messages", tags=["Mess
 router.include_router(runs.router, prefix="/v1/runs", tags=["Runs"])
 router.include_router(tools.router, prefix="/v1/admin/tools", tags=["Tools"])
 router.include_router(skills.router, prefix="/v1/admin/skills", tags=["Skills"])
+router.include_router(tasks.router, prefix="/v1/admin/tasks", tags=["Tasks"])
 router.include_router(admin.router, prefix="/v1/admin", tags=["Admin"])

@@ -39,6 +39,7 @@ celery_app.conf.update(
         "app.worker.tasks.generate_run": {"queue": "generation"},
         "app.worker.tasks.embed_messages": {"queue": "embedding"},
         "app.worker.tasks.reembed_all": {"queue": "embedding"},
+        "app.worker.tasks.execute_agent_task": {"queue": "subagents"},
     },
     # Default queue
     task_default_queue="default",

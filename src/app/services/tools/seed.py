@@ -168,6 +168,57 @@ SYSTEM_TOOLS: list[dict[str, Any]] = [
         },
         "tool_type": "skill",
     },
+    {
+        "name": "spawn_task",
+        "display_name": "Criar Tarefa",
+        "description": (
+            "Criar uma tarefa em segundo plano executada por um subagente "
+            "especializado. A tarefa usa uma skill como base de comportamento. "
+            "Retorna imediatamente com um task_id. Use get_task_result para "
+            "verificar o resultado depois."
+        ),
+        "parameters_schema": {
+            "type": "object",
+            "properties": {
+                "skill_name": {
+                    "type": "string",
+                    "description": (
+                        "Nome da skill que define o comportamento do subagente "
+                        "(ex: 'resumo', 'organizador')."
+                    ),
+                },
+                "prompt": {
+                    "type": "string",
+                    "description": (
+                        "A instrução específica para o subagente. Inclua todo "
+                        "o contexto necessário."
+                    ),
+                },
+            },
+            "required": ["skill_name", "prompt"],
+        },
+        "tool_type": "subagent",
+    },
+    {
+        "name": "get_task_result",
+        "display_name": "Ver Resultado da Tarefa",
+        "description": (
+            "Verificar o status e resultado de uma tarefa criada com spawn_task. "
+            "Se a tarefa ainda está em execução, retorna o status atual. "
+            "Se completou, retorna o resultado do subagente."
+        ),
+        "parameters_schema": {
+            "type": "object",
+            "properties": {
+                "task_id": {
+                    "type": "string",
+                    "description": "O ID da tarefa retornado por spawn_task.",
+                },
+            },
+            "required": ["task_id"],
+        },
+        "tool_type": "subagent",
+    },
 ]
 
 

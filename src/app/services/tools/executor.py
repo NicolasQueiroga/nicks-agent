@@ -21,6 +21,8 @@ async def execute_tool(
     user_id: str,
     db: AsyncSession,
     tool_type_map: dict[str, str],
+    *,
+    parent_run_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute a registered tool by name.
 
@@ -29,6 +31,7 @@ async def execute_tool(
     - ``retrieval`` → recall memory search (hybrid pgvector + FTS)
     - ``archival``  → archival memory insert
     - ``skill``     → on-demand skill loading (read_skill)
+    - ``subagent``  → spawn_task / get_task_result
 
     Args:
         tool_name: Function name from the LLM tool call.
@@ -57,6 +60,8 @@ async def execute_tool(
         return await _exec_archival_insert(args, user_id, db)
     if tool_type == "skill":
         return await _exec_read_skill(args, db)
+    if tool_type == "subagent":
+        return await _exec_subagent_tool(tool_name, args, user_id, db, parent_run_id)
 
     return {"status": "error", "message": f"Unsupported tool type: {tool_type}"}
 
@@ -359,3 +364,39 @@ async def _embed_archival_item_async(item_id: str, user_id: str) -> None:
     except Exception:
         with contextlib.suppress(Exception):
             logger.exception("archival_embed_async_failed", item_id=item_id)
+
+
+# ---------------------------------------------------------------------------
+# Handler: subagent (spawn_task, get_task_result)
+# ---------------------------------------------------------------------------
+
+
+async def _exec_subagent_tool(
+    tool_name: str,
+    args: dict[str, Any],
+    user_id: str,
+    db: AsyncSession,
+    parent_run_id: str | None,
+) -> dict[str, Any]:
+    """Dispatch subagent tools — spawn_task and get_task_result."""
+    from app.services.tasks.dispatch import get_task_result, spawn_task
+
+    if tool_name == "spawn_task":
+        skill_name = args.get("skill_name", "")
+        prompt = args.get("prompt", "")
+        if not skill_name or not prompt:
+            return {
+                "status": "error",
+                "message": "'skill_name' and 'prompt' are required.",
+            }
+        if parent_run_id is None:
+            return {"status": "error", "message": "No parent run context available."}
+        return await spawn_task(skill_name, prompt, user_id, parent_run_id, db)
+
+    if tool_name == "get_task_result":
+        task_id = args.get("task_id", "")
+        if not task_id:
+            return {"status": "error", "message": "'task_id' is required."}
+        return await get_task_result(task_id, user_id, db)
+
+    return {"status": "error", "message": f"Unknown subagent tool: {tool_name}"}
