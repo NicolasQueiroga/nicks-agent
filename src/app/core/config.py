@@ -123,6 +123,13 @@ class Settings(BaseSettings):
     # Agent loop (Phase 7 preview — memory tools)
     agent_max_iterations: int = Field(default=10)  # Max tool-call iterations per run
 
+    # Subagent tasks (Phase 7.4 — multi-agent)
+    subagent_max_iterations: int = Field(default=5)  # Max ReAct iterations per subagent
+    subagent_max_concurrent: int = Field(default=3)  # Max active tasks per parent run
+    subagent_task_time_limit: int = Field(default=120)  # Hard Celery time limit (seconds)
+    subagent_task_soft_time_limit: int = Field(default=100)  # Soft Celery time limit (seconds)
+    subagent_openai_model: str = Field(default="gpt-4.1-nano")  # Fast model for subagent tasks
+
     # Circuit breaker (Phase 7.0.1 — graceful degradation)
     circuit_breaker_failure_threshold: int = Field(default=3)  # Consecutive failures → OPEN
     circuit_breaker_cooldown_seconds: float = Field(default=30.0)  # OPEN → HALF-OPEN cooldown

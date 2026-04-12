@@ -11,6 +11,10 @@ from app.schemas.admin import (
     ReembedStatusResponse,
     ReembedTriggerResponse,
 )
+from app.schemas.agent_task import (
+    AgentTaskListResponse,
+    AgentTaskResponse,
+)
 from app.schemas.common import (
     BaseSchema,
     ErrorResponse,
@@ -68,6 +72,8 @@ CreateMessageResponse.model_rebuild()
 RunRetryResponse.model_rebuild()
 
 __all__ = [
+    "AgentTaskListResponse",
+    "AgentTaskResponse",
     "BaseSchema",
     "CoreMemoryEntry",
     "CoreMemoryListResponse",

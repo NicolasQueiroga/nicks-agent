@@ -704,3 +704,39 @@ def prune_old_runs() -> dict[str, Any]:
         "soft_cutoff": soft_cutoff.isoformat(),
         "hard_cutoff": hard_cutoff.isoformat(),
     }
+
+
+# ---------------------------------------------------------------------------
+# Task: execute_agent_task (Phase 7.4 — subagent tasks)
+# ---------------------------------------------------------------------------
+
+
+@celery_app.task(
+    name="app.worker.tasks.execute_agent_task",
+    queue="subagents",
+    autoretry_for=(Exception,),
+    retry_kwargs={"max_retries": 2},
+    retry_backoff=True,
+    retry_backoff_max=30,
+    retry_jitter=True,
+    time_limit=settings.subagent_task_time_limit,
+    soft_time_limit=settings.subagent_task_soft_time_limit,
+)
+def execute_agent_task(task_id: str, parent_run_id: str) -> dict:  # type: ignore[type-arg]
+    """Execute a subagent task in the background.
+
+    Runs a skill-driven mini ReAct loop with read-only tool access.
+    """
+    logger.info("celery_agent_task_started", task_id=task_id, parent_run_id=parent_run_id)
+
+    from app.services.tasks.executor import execute_agent_task as async_execute
+
+    _run_async(async_execute(task_id, parent_run_id))
+
+    return {"status": "completed", "task_id": task_id}
+
+
+def enqueue_agent_task(task_id: str, parent_run_id: str) -> str:
+    """Enqueue a subagent task via Celery.  Returns the Celery task ID."""
+    task = execute_agent_task.delay(task_id, parent_run_id)
+    return task.id  # type: ignore[return-value]

@@ -56,7 +56,9 @@ _SYSTEM_PROMPT = (
     "- **core_memory_replace**(label, old_text, new_text) — atualizar informação\n"
     "- **core_memory_remove**(label, content) — remover informação desatualizada\n"
     "- **recall_memory_search**(query) — buscar na memória de longo prazo\n"
-    "- **archival_memory_insert**(content) — armazenar fatos na memória arquival\n\n"
+    "- **archival_memory_insert**(content) — armazenar fatos na memória arquival\n"
+    "- **spawn_task**(skill_name, prompt) — criar tarefa em segundo plano com um subagente\n"
+    "- **get_task_result**(task_id) — verificar resultado de uma tarefa criada\n\n"
     "Siga as instruções do bloco 'instrucoes'. "
     "Responda sempre em português brasileiro."
 )
