@@ -37,7 +37,7 @@ dev = [
     "bandit>=1.7.0",
     "vulture>=2.11",
     "watchdog>=4.0.0",
-    "flower>=2.0.0",
+    "flower>=2.0.1",
 ]
 
 [build-system]
